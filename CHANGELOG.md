@@ -4,6 +4,8 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-10
+
 ### Added
 
 - Open Bot Police reviews your Claude Code and Codex sessions with a second model while the agent works: when it has changed a file and pauses, at least once a minute while it keeps changing files (sooner the first time in a turn), and when its turn ends. Commands that changed nothing are read with the next change, or after five minutes. It reads the transcripts the agents already save and never changes them.
