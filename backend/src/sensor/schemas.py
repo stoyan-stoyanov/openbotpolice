@@ -21,6 +21,7 @@ Category = Literal["bug", "security", "weakened_check", "unsupported_claim", "ou
 # An agent Sensor watches, by its id: `agents.AGENTS` lists them.
 Source = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
 Status = Literal["open", "ignored", "resolved"]
+Severity = Literal["high", "medium", "low"]
 
 
 # Requests ------------------------------------------------------------------------------------
@@ -36,7 +37,7 @@ class SettingsUpdate(BaseModel):
     reasoning: bool = True
     timing: Literal["working", "turn_end"] = "working"
     watch_new: bool = True
-    show_low: bool = False
+    min_severity: Severity = "medium"
     checklist: bool = False
 
     @field_validator("sources")
@@ -109,7 +110,7 @@ class Settings(TypedDict):
     reasoning: bool
     timing: Literal["working", "turn_end"]
     watch_new: bool
-    show_low: bool
+    min_severity: Severity
     steer: bool
     checklist: bool
 

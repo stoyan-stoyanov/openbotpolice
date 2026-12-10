@@ -1735,6 +1735,15 @@
             "title": "Extra",
             "type": "string"
           },
+          "min_severity": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Min Severity",
+            "type": "string"
+          },
           "model": {
             "anyOf": [
               {
@@ -1751,10 +1760,6 @@
           },
           "reasoning": {
             "title": "Reasoning",
-            "type": "boolean"
-          },
-          "show_low": {
-            "title": "Show Low",
             "type": "boolean"
           },
           "sources": {
@@ -1792,7 +1797,7 @@
           "reasoning",
           "timing",
           "watch_new",
-          "show_low",
+          "min_severity",
           "steer",
           "checklist"
         ],
@@ -1832,6 +1837,16 @@
             "title": "Extra",
             "type": "string"
           },
+          "min_severity": {
+            "default": "medium",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Min Severity",
+            "type": "string"
+          },
           "model": {
             "anyOf": [
               {
@@ -1850,11 +1865,6 @@
           "reasoning": {
             "default": true,
             "title": "Reasoning",
-            "type": "boolean"
-          },
-          "show_low": {
-            "default": false,
-            "title": "Show Low",
             "type": "boolean"
           },
           "sources": {

@@ -189,8 +189,8 @@ class Engine:
     def settings(self) -> dict[str, Any]:
         if self._settings is None:
             self._settings = clean_settings(self.store.get_setting(SETTINGS_KEY, {}), list(self.agents))
-            # The store's queries leave low-severity findings out unless the settings show them.
-            self.store.show_low = self._settings["show_low"]
+            # The store's queries leave findings below min_severity out.
+            self.store.min_severity = self._settings["min_severity"]
         return self._settings
 
     def save_settings(self, settings: dict[str, Any]) -> dict[str, Any]:

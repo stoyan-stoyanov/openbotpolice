@@ -27,16 +27,18 @@ export function PopUp<T extends string | number>({
   value,
   options,
   onChange,
+  tinted = true,
 }: {
   label: string;
   value: T;
   options: [T, string][];
   onChange: (value: T) => void;
+  tinted?: boolean;
 }) {
   return (
     <select
       aria-label={label}
-      className={`sensor-popup${value === options[0][0] ? "" : " set"}`}
+      className={`sensor-popup${tinted && value !== options[0][0] ? " set" : ""}`}
       value={String(value)}
       onChange={(event) => {
         const chosen = options.find(([key]) => String(key) === event.target.value);

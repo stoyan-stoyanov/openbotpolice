@@ -335,7 +335,12 @@ class Steerer:
         if event == STOP:
             room = min(room, HELD_PER_TURN - held)
         found = self.engine.store.take_for_steering(
-            main.session, iso(stamp(main.ctx.turn_at)), STEERED, room, STEERS_PER_TURN, NOT_ONCE_STOPPED
+            main.session,
+            iso(stamp(main.ctx.turn_at)),
+            self._severities(),
+            room,
+            STEERS_PER_TURN,
+            NOT_ONCE_STOPPED,
         )
         if event == STOP and found:
             self.held[main.session] = (main.ctx.turn_at, held + len(found))
@@ -388,11 +393,17 @@ class Steerer:
         turn, held = self.held.get(session, ("", 0))
         return bool(main) and not (turn == main.ctx.turn_at and held >= HELD_PER_TURN)
 
+    def _severities(self) -> tuple[str, ...]:
+        """Severities eligible for steering: follows min_severity, never steering on low."""
+        return ("high",) if self.engine.settings()["min_severity"] == "high" else STEERED
+
     def _to_hand(self, session: str) -> bool:
         """Whether the session has a finding its agent's stop would be given."""
         main = self.engine.main_stream(session)
         return bool(main) and bool(
-            self.engine.store.to_steer(session, iso(stamp(main.ctx.turn_at)), STEERED, NOT_ONCE_STOPPED)
+            self.engine.store.to_steer(
+                session, iso(stamp(main.ctx.turn_at)), self._severities(), NOT_ONCE_STOPPED
+            )
         )
 
     def _stopping(self, agent_id: str, payload: dict[str, Any]) -> str | None:

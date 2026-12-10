@@ -98,7 +98,7 @@ def test_the_engine_closes_them_and_hides_low_ones_unless_asked(tmp_path):
         }
     )
 
-    # Low ones are kept, but out of sight: not listed, counted or notified.
+    # Low ones are kept, but out of sight by default (min_severity="medium"): not listed, counted or notified.
     engine.settings()
     assert {f["id"] for f in store.findings(status="open")} == {kept["id"], gone["id"]}
     assert store.counts() == {"open": 2}
@@ -106,8 +106,21 @@ def test_the_engine_closes_them_and_hides_low_ones_unless_asked(tmp_path):
     assert {f["id"] for f in store.new_findings("2000")} == {kept["id"], gone["id"]}
     # The reviewer still knows them all, so it doesn't report them again.
     assert len(store.findings(session="claude:s1", every=True)) == 3
-    engine.save_settings({**engine.settings(), "show_low": True})
+    # Raising min_severity to "high" hides medium and low; lowering to "low" shows all three again.
+    engine.save_settings({**engine.settings(), "min_severity": "high"})
+    assert store.counts() == {}
+    assert store.findings(status="open") == []
+    assert store.new_findings("2000") == []
+    assert len(store.findings(session="claude:s1", every=True)) == 3
+    engine.save_settings({**engine.settings(), "min_severity": "low"})
     assert store.counts() == {"open": 3}
+
+    # Legacy `show_low` settings migrate cleanly to `min_severity`.
+    from sensor.settings import clean
+
+    assert clean({"show_low": True}, ["claude"])["min_severity"] == "low"
+    assert clean({"show_low": False}, ["claude"])["min_severity"] == "medium"
+    assert "show_low" not in clean({"show_low": True}, ["claude"])
 
     assert engine.retire_gone() == 1
     assert store.finding(gone["id"])["status"] == "resolved"
