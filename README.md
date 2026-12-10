@@ -142,6 +142,10 @@ Because the originating session already holds full context, Open Bot Police lets
 - **Menu bar & notifications:** Shows open issue counts and a quick Pause/Resume toggle in the macOS menu bar or Linux tray, with optional privacy-preserving lock-screen notifications (**Settings › Notifications › Show details**).
 - **Instant search:** Press `⌘F` (`Ctrl+F` on Linux) to search projects, sessions, and issues (native Liquid Glass controls on macOS 26+).
 
+<p align="center">
+  <img src="docs/screenshots/analytics.jpg" alt="Settings › Analytics showing reviews by day, cached tokens, and USD spend by model and tool" width="100%">
+</p>
+
 ---
 
 ## Privacy & security
