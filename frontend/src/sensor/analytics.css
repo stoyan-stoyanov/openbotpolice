@@ -1,0 +1,145 @@
+/* Settings › Analytics: what reviews cost, by day and model. Its cards are the content's cards. */
+.sensor-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.sensor-figure {
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+.sensor-figure dt {
+  margin-bottom: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.sensor-figure dd {
+  font-size: clamp(20px, 2vw, 26px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sensor-figure p {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--muted-foreground);
+}
+.sensor-chart-card {
+  padding: 20px 18px 12px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+.sensor-table-card {
+  border-radius: 18px;
+  background: var(--surface);
+}
+.sensor-chart {
+  --bar: #3b82f6;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 0;
+  list-style: none;
+}
+.dark .sensor-chart {
+  --bar: #4f8ff7;
+}
+.sensor-chart li {
+  min-width: 0;
+  text-align: center;
+}
+.sensor-chart-bar {
+  display: block;
+  padding: 0 2px;
+}
+.sensor-chart-count,
+.sensor-chart-date {
+  display: block;
+  height: 14px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sensor-chart-track {
+  display: flex;
+  align-items: flex-end;
+  height: 120px;
+  margin: 6px 0;
+}
+.sensor-chart-track span {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--bar);
+}
+.sensor-chart-bar:hover .sensor-chart-track span {
+  filter: brightness(1.12);
+}
+.sensor-chart-details {
+  margin-top: 14px;
+}
+.sensor-chart-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.sensor-chart-details[open] summary {
+  margin-bottom: 12px;
+}
+.sensor-table {
+  overflow-x: auto;
+}
+.sensor-table:focus-visible,
+.sensor-chart-details summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.sensor-table table {
+  width: 100%;
+  text-align: right;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sensor-table th,
+.sensor-table td {
+  padding: 12px;
+  vertical-align: top;
+}
+.sensor-table thead th {
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.sensor-table th:first-child {
+  text-align: left;
+}
+.sensor-table tbody th {
+  min-width: 140px;
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.sensor-table small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: 10px;
+}
+@media (max-width: 900px) {
+  .sensor-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

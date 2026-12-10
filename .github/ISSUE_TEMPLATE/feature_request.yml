@@ -1,0 +1,41 @@
+name: Feature proposal
+description: Propose a new feature or a change to how something works, before building it
+labels: [proposal]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open Bot Police is kept small on purpose. Read [what fits Open Bot Police](https://github.com/stoyan-stoyanov/openbotpolice/blob/main/CONTRIBUTING.md#what-fits) first. Please don't start building until a maintainer labels this proposal `accepted`: pull requests for features without an accepted proposal are closed.
+
+        Support for another coding agent or model provider is welcome without a proposal: [docs/agent-adapters.md](https://github.com/stoyan-stoyanov/openbotpolice/blob/main/docs/agent-adapters.md) and CONTRIBUTING say how.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do, what gets in the way today, and how often it comes up.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The smallest change that solves it
+      description: What the user would see or be able to do. Leave out anything the problem doesn't need.
+    validations:
+      required: true
+  - type: textarea
+    id: fit
+    attributes:
+      label: Why it belongs in Open Bot Police
+      description: Why it can't be a setting that exists today or an "Also look for" line, and what it costs people who don't need it.
+    validations:
+      required: true
+  - type: dropdown
+    id: building
+    attributes:
+      label: Would you build it?
+      options:
+        - Yes, once it's accepted
+        - I'd like to, with some help
+        - No, I'm only proposing it
+    validations:
+      required: true

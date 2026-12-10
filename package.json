@@ -1,0 +1,26 @@
+{
+  "name": "sensor",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "setup": "npm --prefix frontend ci && uv sync --locked --project backend --python 3.12 --managed-python --extra dev",
+    "dev": "node scripts/dev.mjs",
+    "dev:fixture": "node scripts/dev.mjs --fixture",
+    "build:frontend": "npm --prefix frontend run build",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "cd backend && uv run --no-sync pytest -q",
+    "test:frontend": "npm --prefix frontend test",
+    "check": "cd backend && uv run --no-sync ruff check src tests ../scripts && uv run --no-sync ruff format --check src tests ../scripts && uv run --no-sync pyright && cd .. && npm --prefix frontend run lint && npm --prefix frontend run typecheck && npm --prefix frontend run format:check && npm test",
+    "generate:api": "uv run --no-sync --project backend python scripts/generate-openapi.py && npm run generate:api:types",
+    "generate:api:types": "./frontend/node_modules/.bin/openapi-typescript backend/openapi.json --output frontend/src/lib/api.gen.ts && npx --prefix frontend prettier --write frontend/src/lib/api.gen.ts",
+    "sidecar:build": "node scripts/build-sidecar.mjs",
+    "desktop:dev": "npm run sidecar:build && ./frontend/node_modules/.bin/tauri dev",
+    "desktop:build": "npm run sidecar:build && ./frontend/node_modules/.bin/tauri build",
+    "package:desktop": "node scripts/package-desktop.mjs",
+    "release:desktop": "node scripts/release-desktop.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

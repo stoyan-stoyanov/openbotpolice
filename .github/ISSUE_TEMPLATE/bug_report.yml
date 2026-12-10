@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Open Bot Police doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the open issues first. Never paste a real transcript: transcripts can hold secrets, code and personal data. Describe what the agent did instead, or build a synthetic session (`scripts/fixture_sessions.py` shows how). Security problems go through [private reporting](https://github.com/stoyan-stoyanov/openbotpolice/security/advisories/new), not an issue.
+
+        If a review flagged something that's fine, or missed a real problem, use **Review got it wrong** instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest steps that show it.
+      placeholder: |
+        1. Turn on ... in Settings
+        2. Start a Claude Code session that ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Open Bot Police version
+      description: Settings › About, or the commit if you built from source.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      description: For example macOS 26.1, or Ubuntu 24.04.
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Coding agent and its version
+      description: The output of `claude --version` or `codex --version`, and whether the session runs in the terminal or the agent's desktop app.
+  - type: input
+    id: model
+    attributes:
+      label: Review model
+      description: The provider and model in Settings › Model, for example ChatGPT sign-in with a GPT model, OpenRouter, or a local Ollama model.
+  - type: textarea
+    id: details
+    attributes:
+      label: Logs, screenshots or other details
+      description: Redact paths, project names and anything private before pasting.

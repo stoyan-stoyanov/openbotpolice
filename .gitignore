@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.sensor-data/
+.sensor.env
+backend/.venv/
+backend/build/
+backend/dist/
+frontend/node_modules/
+frontend/dist/
+src-tauri/target/
+src-tauri/gen/
+dist/
+evals/results/

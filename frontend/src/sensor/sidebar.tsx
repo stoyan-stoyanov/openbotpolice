@@ -1,0 +1,67 @@
+import { LayoutGrid, Settings as SettingsIcon } from "lucide-react";
+import { useBoard, useSession } from "./board";
+import { projectTitle } from "./format";
+import { byProject, projectKey, rows } from "./grouping";
+import { useNav } from "./nav";
+import { AgentTag, Count } from "./parts";
+import { useSensor } from "./store";
+
+/** The sidebar: the overview, then each project once for each agent that worked in it, in an order
+ * that doesn't move; Settings at the bottom. */
+export function ProjectsNav() {
+  const page = useNav((state) => state.page);
+  const project = useNav((state) => state.project);
+  const session = useNav((state) => state.session);
+  const openPage = useNav((state) => state.open);
+  const openProject = useNav((state) => state.openProject);
+  const sessions = useBoard((state) => state.sessions);
+  const findings = useBoard((state) => state.findings);
+  const openCount = useSensor((state) => state.state?.counts.open ?? 0);
+  const projects = byProject(rows(sessions, findings));
+  // The item in view: the project chosen, or the one of the session open.
+  const known = useSession(session);
+  const current =
+    page === "project"
+      ? project
+      : (page === "session" || page === "issue") && known
+        ? projectKey(known)
+        : null;
+  return (
+    <>
+      <nav className="sensor-side-scroll" aria-label="Projects">
+        <button
+          type="button"
+          className="sensor-side-item"
+          aria-current={page === "home" ? "page" : undefined}
+          onClick={() => openPage("home")}
+        >
+          <LayoutGrid className="sensor-glyph accent" aria-hidden="true" />
+          <span className="sensor-side-label">Overview</span>
+          <Count value={openCount} />
+        </button>
+        <h2 className="sensor-side-heading">Projects</h2>
+        {projects.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className="sensor-side-item"
+            aria-current={item.key === current ? "page" : undefined}
+            title={item.path}
+            onClick={() => openProject(item.key)}
+          >
+            <span className="sensor-side-label">{projectTitle(item.path)}</span>
+            <AgentTag source={item.source} />
+            <Count value={item.open} />
+          </button>
+        ))}
+        {projects.length ? null : <p className="sensor-side-empty">No sessions this week</p>}
+      </nav>
+      <div className="sensor-side-foot">
+        <button type="button" className="sensor-side-item" onClick={() => openPage("settings")}>
+          <SettingsIcon className="sensor-glyph" aria-hidden="true" />
+          <span className="sensor-side-label">Settings</span>
+        </button>
+      </div>
+    </>
+  );
+}

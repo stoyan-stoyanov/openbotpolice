@@ -1,0 +1,191 @@
+name: Release
+# A version tag (v0.1.0) builds the signed, notarized macOS app and opens a draft GitHub Release
+# with the DMG, ZIP, third-party notices, and SHA256SUMS, then attaches experimental x86-64 Linux
+# .deb and AppImage downloads once both jobs succeed. Publishing the draft ships it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  macos:
+    # Pinned, not macos-latest: a Mac app runs on newer macOS but not older, and what builds a
+    # release shouldn't change without a commit.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+    # No dependency caches: this job holds the signing keys, so it installs from lockfiles on a
+    # clean runner.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Tag matches the app version
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          [ "$TAG" = "v$version" ] || { echo "Tag $TAG does not match version $version"; exit 1; }
+      - name: Release notes from CHANGELOG.md
+        run: node scripts/changelog.mjs "${TAG#v}" > "$RUNNER_TEMP/notes.md"
+      - run: uv sync --locked --project backend --python 3.12 --managed-python --extra dev
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - name: Import the Developer ID certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certificate.p12"
+          identity=$(security find-identity -v -p codesigning "$keychain" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+          [ -n "$identity" ] || { echo "No Developer ID Application identity in APPLE_CERTIFICATE"; exit 1; }
+          echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Write the notarization key
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          printf '%s' "$APPLE_API_KEY" > "$RUNNER_TEMP/notarization.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notarization.p8" >> "$GITHUB_ENV"
+      - run: npm run sidecar:build
+      - run: ./frontend/node_modules/.bin/tauri build --ci --bundles app --config src-tauri/tauri.conf.json
+      - name: Collect third-party notices and sources
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin
+          backend/.venv/bin/python scripts/release-notices.py
+      - name: Sign, notarize and package
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/release-desktop.mjs
+      - name: Verify notarized release files
+        run: backend/.venv/bin/python scripts/verify-release.py dist/release
+      - name: Draft the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --draft --title "Open Bot Police ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag dist/release/*
+      - name: Remove the signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notarization.p8"
+
+  # Experimental x86-64 Linux downloads. Never touches the macos job: attach-linux adds what it
+  # builds to the draft only once both jobs succeed.
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Tauri system libraries and source archive index
+        run: |
+          sed -n 's/^deb /deb-src /p' /etc/apt/sources.list | sudo tee /etc/apt/sources.list.d/deb-src.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: uv sync --locked --project backend --python 3.12 --managed-python --extra dev
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - name: Collect third-party notices and sources
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
+          backend/.venv/bin/python scripts/release-notices.py x86_64-unknown-linux-gnu
+      - run: npm run sidecar:build
+      - run: ./frontend/node_modules/.bin/tauri build --ci --config '{"bundle":{"resources":{"../dist/legal/notices":"legal"}}}'
+      - run: node scripts/package-desktop.mjs
+      - name: Packaged engine starts and answers /health
+        run: |
+          dpkg-deb -x dist/desktop/*.deb "$RUNNER_TEMP/app"
+          engine=$(find "$RUNNER_TEMP/app" -path '*/backend/sensor-backend' -type f)
+          SENSOR_TOKEN=ci-token "$engine" --host 127.0.0.1 --port 8799 --data-dir "$RUNNER_TEMP/data" --fixture &
+          engine_pid=$!
+          trap 'kill $engine_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 90); do curl -fsS http://127.0.0.1:8799/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8799/health
+      - name: Both packages carry the notices
+        working-directory: ${{ runner.temp }}
+        run: |
+          find app -path '*/legal/inventory.json' | grep -q .
+          "$GITHUB_WORKSPACE"/dist/desktop/*.AppImage --appimage-extract > /dev/null
+          find squashfs-root -path '*/legal/inventory.json' | grep -q .
+      - name: Release files and SHA256SUMS-linux
+        run: |
+          stem=$(node -p "const c = require('./src-tauri/tauri.conf.json'); c.productName.replace(/\s+/g, '-') + '-' + c.version + '-linux-x86_64'")
+          mkdir -p dist/release-linux
+          cp dist/desktop/*.AppImage "dist/release-linux/$stem.AppImage"
+          cp dist/desktop/*.deb "dist/release-linux/$stem.deb"
+          (cd dist && zip -qr "release-linux/$stem-notices-and-sources.zip" legal)
+          (cd dist/release-linux && sha256sum -- * > SHA256SUMS-linux && cat SHA256SUMS-linux)
+      - name: Sign the AppImage for the updater (if configured)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            ./frontend/node_modules/.bin/tauri signer sign --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
+              dist/release-linux/*.AppImage
+            ls dist/release-linux/*.AppImage.sig
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release
+          path: dist/release-linux/
+          if-no-files-found: error
+
+  attach-linux:
+    needs: [macos, linux]
+    if: needs.macos.result == 'success' && needs.linux.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-release
+          path: linux-release
+      - run: gh release upload "$TAG" --clobber linux-release/*
+      - name: Add the AppImage to latest.json (if updater feed exists)
+        run: |
+          if ls linux-release/*.AppImage.sig >/dev/null 2>&1 && gh release download "$TAG" --pattern latest.json --dir feed 2>/dev/null; then
+            appimage=$(basename linux-release/*.AppImage)
+            jq --arg signature "$(cat "linux-release/$appimage.sig")" \
+              --arg url "https://github.com/$GH_REPO/releases/download/$TAG/$appimage" \
+              '.platforms["linux-x86_64"] = {signature: $signature, url: $url}' feed/latest.json > latest.json
+            jq -ce '.platforms["darwin-aarch64"]' feed/latest.json > darwin-before.json
+            jq -ce '.platforms["darwin-aarch64"]' latest.json > darwin-after.json
+            cmp darwin-before.json darwin-after.json
+            gh release upload "$TAG" --clobber latest.json
+          fi

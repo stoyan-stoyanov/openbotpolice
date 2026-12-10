@@ -1,0 +1,44 @@
+name: Review got it wrong
+description: A review flagged something that's fine, or missed a real problem
+labels: [review]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These reports make the review better. Never paste a real transcript: describe what the agent did, and quote only the few lines that matter, with anything private changed.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong
+      options:
+        - It flagged something that isn't a problem
+        - It missed a real problem
+        - It found the right problem but described it wrongly
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding, or what it should have found
+      description: For a wrong finding, its title, kind, severity and the evidence it quotes (Copy as Markdown on the issue gives all of it). For a missed one, what the agent did and the lines that show it.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it's wrong
+      description: What the user asked, and why the work is fine, or why it isn't.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Review model
+      description: The provider and model in Settings › Model.
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Coding agent
+      description: Claude Code or Codex, and its version.
