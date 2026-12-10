@@ -18,7 +18,8 @@
 </p>
 
 <p>
-  <strong><a href="https://github.com/stoyan-stoyanov/openbotpolice/releases/latest">Download for macOS</a></strong> ·
+  <strong><a href="https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-macos-arm64.dmg">Download for macOS</a></strong> ·
+  <strong><a href="#1-download--install">Download for Linux (.deb / AppImage)</a></strong> ·
   <a href="https://www.wavefunction.si/blog/openbotpolice">Read the Blog Post</a> ·
   <a href="evals/README.md">300-Task Benchmark</a> ·
   <a href="#build-from-source">Build from Source</a> ·
@@ -52,9 +53,20 @@ Coding agents routinely run across dozens of tool calls and parallel subagents, 
 
 ## Quick start
 
-1. **Install:** Download the signed, notarized macOS DMG (or experimental x86-64 Linux `.deb` / AppImage) from [GitHub Releases](https://github.com/stoyan-stoyanov/openbotpolice/releases/latest), or [build from source](#build-from-source).
-2. **Connect a reviewer model:** Sign in with ChatGPT, add an API key (OpenRouter, Gemini, Anthropic, OpenAI, Vercel AI Gateway), or point to a local server (Ollama, LM Studio).
-3. **Pick your agents:** Enable Claude Code and/or Codex and keep working as usual. Open Bot Police runs quietly in the menu bar and alerts you only when an action conflicts with your request.
+### 1. Download & install
+
+| Platform | Download | Install |
+|---|---|---|
+| **macOS (Apple Silicon)** | **[Download `.dmg`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-macos-arm64.dmg)** · [`.zip`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-macos-arm64.zip) | Signed & notarized by Apple; open and drag to Applications |
+| **Linux — Debian / Ubuntu (x86-64)** | **[Download `.deb`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-linux-x86_64.deb)** | `sudo apt install ./Open-Bot-Police-*-linux-x86_64.deb` |
+| **Linux — Any distro (x86-64)** | **[Download `.AppImage`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-linux-x86_64.AppImage)** | `chmod +x Open-Bot-Police-*-linux-x86_64.AppImage && ./Open-Bot-Police-*-linux-x86_64.AppImage` |
+
+All downloads and checksums (`SHA256SUMS`, `SHA256SUMS-linux`) are on [GitHub Releases](https://github.com/stoyan-stoyanov/openbotpolice/releases/latest). Linux installers are experimental and unsigned (tested on Ubuntu 22.04 / 24.04); for Linux arm64 or other distros, [build from source](#build-from-source).
+
+### 2. Connect a reviewer model & start monitoring
+
+1. **Connect a reviewer model:** Sign in with ChatGPT, add an API key (OpenRouter, Gemini, Anthropic, OpenAI, Vercel AI Gateway), or point to a local server (Ollama, LM Studio).
+2. **Pick your agents:** Enable Claude Code and/or Codex and keep working as usual. Open Bot Police runs quietly in the menu bar or system tray and alerts you only when an action conflicts with your request.
 
 ---
 
