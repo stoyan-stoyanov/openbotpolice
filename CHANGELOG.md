@@ -4,6 +4,8 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.1.4 - 2026-12-11
+
 ### Added
 
 - Show an **Update to …** button directly above **Settings** in the sidebar when a newer release is available, matching Wavefunction.
