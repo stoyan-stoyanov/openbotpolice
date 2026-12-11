@@ -1,4 +1,5 @@
 import { LayoutGrid, Settings as SettingsIcon } from "lucide-react";
+import { useAppUpdate } from "@/lib/app-update";
 import { useBoard, useSession } from "./board";
 import { projectTitle } from "./format";
 import { byProject, projectKey, rows } from "./grouping";
@@ -17,6 +18,8 @@ export function ProjectsNav() {
   const sessions = useBoard((state) => state.sessions);
   const findings = useBoard((state) => state.findings);
   const openCount = useSensor((state) => state.state?.counts.open ?? 0);
+  const update = useAppUpdate();
+  const updateReady = update.status === "available" || update.status === "ready";
   const projects = byProject(rows(sessions, findings));
   // The item in view: the project chosen, or the one of the session open.
   const known = useSession(session);
@@ -60,6 +63,13 @@ export function ProjectsNav() {
         <button type="button" className="sensor-side-item" onClick={() => openPage("settings")}>
           <SettingsIcon className="sensor-glyph" aria-hidden="true" />
           <span className="sensor-side-label">Settings</span>
+          {updateReady ? (
+            <span
+              className="sensor-update-dot"
+              title={`Version ${update.next} is available`}
+              aria-label={`Version ${update.next} is available`}
+            />
+          ) : null}
         </button>
       </div>
     </>

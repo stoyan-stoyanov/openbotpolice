@@ -1,6 +1,7 @@
 import { BarChart3, Bell, ChevronLeft, Cpu, FolderOpen, Info, Radar, Settings2 } from "lucide-react";
 import type { ComponentType } from "react";
 import { SettingsHeading, SettingsView } from "@/components/settings-layout";
+import { useAppUpdate } from "@/lib/app-update";
 import type { Settings as SensorSettings } from "@/lib/types";
 import { AboutSection } from "./about";
 import { GeneralSection } from "./general";
@@ -38,6 +39,8 @@ const PAGES: Record<Exclude<Section, "analytics">, ComponentType<{ settings: Sen
 export function SettingsNav() {
   const section = useNav((state) => state.section);
   const openSection = useNav((state) => state.openSection);
+  const update = useAppUpdate();
+  const updateReady = update.status === "available" || update.status === "ready";
   return (
     <>
       <div className="sensor-side-title">
@@ -65,6 +68,13 @@ export function SettingsNav() {
               <item.icon />
             </span>
             <span className="sensor-side-label">{item.title}</span>
+            {item.id === "about" && updateReady ? (
+              <span
+                className="sensor-update-dot"
+                title={`Version ${update.next} is available`}
+                aria-label={`Version ${update.next} is available`}
+              />
+            ) : null}
           </button>
         ))}
       </nav>

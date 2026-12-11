@@ -4,6 +4,10 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+### Added
+
+- Show an indicator dot on **Settings** and **About** in the sidebar when a new release is ready to install.
+
 ## 0.1.2 - 2026-12-11
 
 ### Added
