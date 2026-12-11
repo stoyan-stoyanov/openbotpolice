@@ -11,6 +11,16 @@ export const isMac = navigator.userAgent.includes("Mac");
 
 const isLinux = () => navigator.userAgent.includes("Linux");
 
+/** The Linux package this app runs from, written by Tauri's bundler: "appimage", "deb", or null. */
+let linuxPackage: string | null = null;
+
+/** Reads the Linux package once before the first render. macOS never asks. */
+export async function readLinuxPackage() {
+  if (!isDesktop() || !isLinux()) return;
+  const { getBundleType } = await import("@tauri-apps/api/app");
+  linuxPackage = await getBundleType().catch(() => null);
+}
+
 export const has = {
   /** A window whose page draws the title bar, under the traffic lights. Linux keeps the system's. */
   windowChrome: () => isDesktop() && !isLinux(),
@@ -19,6 +29,10 @@ export const has = {
   nativeMaterial: () => isDesktop() && !isLinux(),
   /** The app's commands in the menu bar. */
   menuBar: () => isDesktop() && !isLinux(),
+  /** Installing newer releases from Settings › About. On Linux only the AppImage replaces itself. */
+  updates: () => isDesktop() && (!isLinux() || linuxPackage === "appimage"),
+  /** Installed from the release's .deb, so updated by installing the newer one. */
+  debPackage: () => isDesktop() && isLinux() && linuxPackage === "deb",
 };
 
 /** A shortcut as this computer writes it: with the Mac's symbols, or with Ctrl elsewhere. */

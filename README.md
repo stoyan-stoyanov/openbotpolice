@@ -150,7 +150,7 @@ Because the originating session already holds full context, Open Bot Police lets
 
 ## Privacy & security
 
-- **Zero telemetry:** No analytics, crash reports, or third-party tracking. Session data goes exclusively to the reviewer model you choose. Once a day Open Bot Police fetches public model release dates from [models.dev](https://models.dev).
+- **Zero telemetry:** No analytics, crash reports, or third-party tracking. Session data goes exclusively to the reviewer model you choose. Once a day Open Bot Police fetches public model release dates from [models.dev](https://models.dev) and checks GitHub Releases for app updates.
 - **Watched projects only:** Toggle individual repositories in **Settings › Sources**. Temporary folders (benchmarks, scratch scripts) are never watched automatically.
 - **Read-only by default:** Never modifies repository files or session transcripts. The only file ever written outside its own data directory is `~/.claude/settings.json` if you explicitly opt in to experimental Steering.
 - **Local storage & locked-down local API:** All data stays in `~/Library/Application Support/ai.morphologic.openbotpolice` (macOS) or `~/.local/share/ai.morphologic.openbotpolice` (Linux). The FastAPI engine binds strictly to `127.0.0.1`, refuses cross-site writes, and requires a per-launch random bearer token.

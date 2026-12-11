@@ -37,10 +37,17 @@ pub(crate) fn show_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Restart into an installed update through normal app exit so the Python engine stops cleanly.
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    app.request_restart();
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_window(app)
@@ -48,6 +55,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             engine::backend_info,
             engine::backend_status,
+            restart_app,
             #[cfg(target_os = "macos")]
             menu::set_menu,
             #[cfg(target_os = "macos")]
