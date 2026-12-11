@@ -122,6 +122,14 @@ def test_the_engine_closes_them_and_hides_low_ones_unless_asked(tmp_path):
     assert clean({"show_low": False}, ["claude"])["min_severity"] == "medium"
     assert "show_low" not in clean({"show_low": True}, ["claude"])
 
+    # A fresh Engine hydrates store.min_severity from saved settings immediately on startup.
+    engine.save_settings({**engine.settings(), "min_severity": "high"})
+    restarted_store = Store(tmp_path / "sensor.db")
+    Engine(restarted_store, Gateway(ScriptedModel([])), folders={})
+    assert restarted_store.min_severity == "high"
+    assert restarted_store.counts() == {}
+    engine.save_settings({**engine.settings(), "min_severity": "low"})
+
     assert engine.retire_gone() == 1
     assert store.finding(gone["id"])["status"] == "resolved"
     assert store.finding(kept["id"])["status"] == "open"

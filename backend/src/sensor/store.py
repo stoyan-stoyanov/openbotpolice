@@ -325,6 +325,20 @@ class Store:
             ).fetchall()
         return [finding_row(row) for row in rows]
 
+    def latest_finding_cursor(self, after: str) -> str | None:
+        """Latest `(created_at|id)` across all findings after `after`, so notification polling
+        advances past hidden severities instead of re-notifying old history when `min_severity`
+        is lowered later."""
+        at, _, last = after.partition("|")
+        with self.db() as db:
+            row = db.execute(
+                "SELECT created_at, id FROM findings "
+                "WHERE created_at > ? OR (created_at = ? AND id > ?) "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (at, at, last if last else "\uffff"),
+            ).fetchone()
+        return f"{row['created_at']}|{row['id']}" if row else None
+
     def take_for_steering(
         self,
         session: str,

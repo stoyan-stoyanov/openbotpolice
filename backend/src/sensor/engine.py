@@ -183,6 +183,8 @@ class Engine:
             self.streams[row["path"]] = Stream.from_row(row, floor)
             if row["pending"]:
                 self.restored.append(row["path"])
+        # Hydrate saved settings immediately so store.min_severity is right before any request.
+        self.settings()
 
     # Settings -------------------------------------------------------------------------------
 
