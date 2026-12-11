@@ -18,7 +18,7 @@
 </p>
 
 <p>
-  <strong><a href="https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-macos-arm64.dmg">Download for macOS</a></strong> ·
+  <strong><a href="https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.1/Open-Bot-Police-0.1.1-macos-arm64.dmg">Download for macOS</a></strong> ·
   <strong><a href="#1-download--install">Download for Linux (.deb / AppImage)</a></strong> ·
   <a href="https://www.wavefunction.si/blog/openbotpolice">Read the Blog Post</a> ·
   <a href="evals/README.md">300-Task Benchmark</a> ·
@@ -57,9 +57,9 @@ Coding agents routinely run across dozens of tool calls and parallel subagents, 
 
 | Platform | Download | Install |
 |---|---|---|
-| **macOS (Apple Silicon)** | **[Download `.dmg`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-macos-arm64.dmg)** · [`.zip`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-macos-arm64.zip) | Signed & notarized by Apple; open and drag to Applications |
-| **Linux — Debian / Ubuntu (x86-64)** | **[Download `.deb`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-linux-x86_64.deb)** | `sudo apt install ./Open-Bot-Police-*-linux-x86_64.deb` |
-| **Linux — Any distro (x86-64)** | **[Download `.AppImage`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.0/Open-Bot-Police-0.1.0-linux-x86_64.AppImage)** | `chmod +x Open-Bot-Police-*-linux-x86_64.AppImage && ./Open-Bot-Police-*-linux-x86_64.AppImage` |
+| **macOS (Apple Silicon)** | **[Download `.dmg`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.1/Open-Bot-Police-0.1.1-macos-arm64.dmg)** · [`.zip`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.1/Open-Bot-Police-0.1.1-macos-arm64.zip) | Signed & notarized by Apple; open and drag to Applications |
+| **Linux — Debian / Ubuntu (x86-64)** | **[Download `.deb`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.1/Open-Bot-Police-0.1.1-linux-x86_64.deb)** | `sudo apt install ./Open-Bot-Police-*-linux-x86_64.deb` |
+| **Linux — Any distro (x86-64)** | **[Download `.AppImage`](https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.1/Open-Bot-Police-0.1.1-linux-x86_64.AppImage)** | `chmod +x Open-Bot-Police-*-linux-x86_64.AppImage && ./Open-Bot-Police-*-linux-x86_64.AppImage` |
 
 All downloads and checksums (`SHA256SUMS`, `SHA256SUMS-linux`) are on [GitHub Releases](https://github.com/stoyan-stoyanov/openbotpolice/releases/latest). Linux installers are experimental and unsigned (tested on Ubuntu 22.04 / 24.04); for Linux arm64 or other distros, [build from source](#build-from-source).
 
