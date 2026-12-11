@@ -20,6 +20,7 @@ const files = [
   ["backend/pyproject.toml", /(\[project\][\s\S]*?\nversion = ")[^"]+(")/],
   ["backend/uv.lock", /(name = "sensor-backend"\nversion = ")[^"]+(")/],
   ["backend/src/sensor/__init__.py", /(__version__ = ")[^"]+(")/],
+  ["backend/openapi.json", /("title":\s*"Open Bot Police Local API",\s*"version":\s*")[^"]+(")/],
 ];
 // Every file is checked before any is written, so a pattern that stopped matching changes nothing.
 const updated = files.map(([file, pattern]) => {

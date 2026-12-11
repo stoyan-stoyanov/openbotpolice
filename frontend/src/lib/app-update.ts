@@ -12,6 +12,7 @@ export type UpdateState =
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 let state: UpdateState = { status: "idle" };
 let pending: Update | null = null;
+let inFlight: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: UpdateState) {
@@ -22,30 +23,40 @@ function set(next: UpdateState) {
 /** Only the packaged app updates itself, and on Linux only the AppImage (`has.updates`). */
 const updatable = () => has.updates() && !import.meta.env.DEV;
 
-export async function checkForUpdate() {
-  if (!updatable() || state.status === "installing" || state.status === "ready") return;
+export function checkForUpdate(): Promise<void> {
+  if (!updatable() || state.status === "installing" || state.status === "ready") return Promise.resolve();
+  if (inFlight) return inFlight;
   const found = state.status === "available" ? state : null;
   set({ status: "checking" });
-  try {
-    const [{ check }, { getVersion }] = await Promise.all([
-      import("@tauri-apps/plugin-updater"),
-      import("@tauri-apps/api/app"),
-    ]);
-    const version = await getVersion();
-    pending = await check();
-    set(
-      pending
-        ? { status: "available", version, next: pending.version, notes: pending.body }
-        : { status: "current", version },
-    );
-  } catch (error) {
-    // A re-check that fails (offline, say) leaves an already-found update installable.
-    set(
-      found && pending
-        ? found
-        : { status: "error", error: error instanceof Error ? error.message : String(error) },
-    );
-  }
+  const run = (async () => {
+    try {
+      const [{ check }, { getVersion }] = await Promise.all([
+        import("@tauri-apps/plugin-updater"),
+        import("@tauri-apps/api/app"),
+      ]);
+      const version = await getVersion();
+      const next = await check();
+      if (state.status === "installing" || state.status === "ready") return;
+      pending = next;
+      set(
+        pending
+          ? { status: "available", version, next: pending.version, notes: pending.body }
+          : { status: "current", version },
+      );
+    } catch (error) {
+      if (state.status === "installing" || state.status === "ready") return;
+      // A re-check that fails (offline, say) leaves an already-found update installable.
+      set(
+        found && pending
+          ? found
+          : { status: "error", error: error instanceof Error ? error.message : String(error) },
+      );
+    } finally {
+      inFlight = null;
+    }
+  })();
+  inFlight = run;
+  return run;
 }
 
 /** Download and install the update, then restart through the normal exit path. */
