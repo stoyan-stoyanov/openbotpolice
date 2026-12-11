@@ -1140,13 +1140,16 @@ export interface components {
       enabled: boolean;
       /** Extra */
       extra: string;
+      /**
+       * Min Severity
+       * @enum {string}
+       */
+      min_severity: "high" | "medium" | "low";
       model: components["schemas"]["ModelChoice"] | null;
       /** Onboarded */
       onboarded: boolean;
       /** Reasoning */
       reasoning: boolean;
-      /** Show Low */
-      show_low: boolean;
       /** Sources */
       sources: string[];
       /** Steer */
@@ -1180,6 +1183,12 @@ export interface components {
        * @default
        */
       extra: string;
+      /**
+       * Min Severity
+       * @default medium
+       * @enum {string}
+       */
+      min_severity: "high" | "medium" | "low";
       model?: components["schemas"]["ModelSpec"] | null;
       /**
        * Onboarded
@@ -1191,11 +1200,6 @@ export interface components {
        * @default true
        */
       reasoning: boolean;
-      /**
-       * Show Low
-       * @default false
-       */
-      show_low: boolean;
       /** Sources */
       sources?: string[];
       /**

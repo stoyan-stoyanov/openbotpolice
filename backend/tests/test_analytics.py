@@ -24,7 +24,7 @@ def review(at: datetime, session: str, model: str, **fields) -> dict:
     }
 
 
-def finding(id: str, category: str, status: str, at: datetime) -> dict:
+def finding(id: str, category: str, status: str, at: datetime, severity: str = "high") -> dict:
     return {
         "id": id,
         "session": "claude:s1",
@@ -32,7 +32,7 @@ def finding(id: str, category: str, status: str, at: datetime) -> dict:
         "project": "/work/app",
         "key": id,
         "category": category,
-        "severity": "high",
+        "severity": severity,
         "title": "t",
         "summary": "s",
         "evidence": json.dumps({"source": "diff", "quote": []}),
@@ -60,6 +60,7 @@ def test_analytics_sums_what_was_reported_and_leaves_the_rest_unknown(tmp_path):
             finding("f2", "bug", "resolved", now),
             finding("f3", "security", "ignored", now),
             finding("f4", "bug", "open", now - timedelta(days=30)),
+            finding("f5", "unsupported_claim", "open", now, severity="low"),
         ]
     )
 
@@ -79,7 +80,14 @@ def test_analytics_sums_what_was_reported_and_leaves_the_rest_unknown(tmp_path):
         "openrouter::a": 0.003,
         "codex::b": None,
     }
+    # Default min_severity="medium" excludes the low finding from findings breakdown, while review totals stay exact.
     assert week["findings"] == [
         {"category": "bug", "open": 1, "resolved": 1, "ignored": 0},
         {"category": "security", "open": 0, "resolved": 0, "ignored": 1},
+    ]
+    store.min_severity = "low"
+    assert analytics(store, 7)["findings"] == [
+        {"category": "bug", "open": 1, "resolved": 1, "ignored": 0},
+        {"category": "security", "open": 0, "resolved": 0, "ignored": 1},
+        {"category": "unsupported_claim", "open": 1, "resolved": 0, "ignored": 0},
     ]

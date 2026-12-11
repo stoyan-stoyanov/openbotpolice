@@ -78,9 +78,9 @@ FINDING = (
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        # Low-severity findings are kept, and shown only when the settings say so (the engine sets
-        # this as it reads them).
-        self.show_low = False
+        # Findings below `min_severity` are kept, and shown only when settings include them (the
+        # engine sets this as it reads them).
+        self.min_severity = "medium"
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -164,24 +164,28 @@ class Store:
                 session,
             )
 
-    def _low(self, alias: str) -> str:
-        """Leaves low-severity findings out, unless they're shown."""
-        return "" if self.show_low else f" AND {alias}.severity != 'low'"
+    def _severity(self, alias: str) -> str:
+        """Leaves findings below `min_severity` out."""
+        if self.min_severity == "high":
+            return f" AND {alias}.severity = 'high'"
+        if self.min_severity == "medium":
+            return f" AND {alias}.severity IN ('high', 'medium')"
+        return ""
 
     def shown(self, alias: str, every: bool = False) -> str:
-        """The findings the user sees: in watched projects, and low ones only when they're shown.
+        """The findings the user sees: in watched projects, and at or above `min_severity`.
         `every` severity for what the reviewer itself has to know."""
-        return WATCHED.format(alias) + ("" if every else self._low(alias))
+        return WATCHED.format(alias) + ("" if every else self._severity(alias))
 
     def sessions(self, since: str, limit: int = 200) -> list[dict[str, Any]]:
         """Sessions active since `since`, and any with open findings, newest first, with how many
         open findings each has."""
-        low = self._low("f")
+        sev = self._severity("f")
         with self.db() as db:
             rows = db.execute(
                 "SELECT s.*, (SELECT COUNT(*) FROM findings f WHERE f.session = s.id AND f.status = 'open'"
-                f"{low}) AS open FROM sessions s WHERE (s.last_activity >= ? OR EXISTS (SELECT 1 FROM "
-                f"findings f WHERE f.session = s.id AND f.status = 'open'{low})) AND "
+                f"{sev}) AS open FROM sessions s WHERE (s.last_activity >= ? OR EXISTS (SELECT 1 FROM "
+                f"findings f WHERE f.session = s.id AND f.status = 'open'{sev})) AND "
                 + WATCHED.format("s")
                 + " ORDER BY s.last_activity DESC LIMIT ?",
                 (since, limit),
@@ -321,6 +325,20 @@ class Store:
             ).fetchall()
         return [finding_row(row) for row in rows]
 
+    def latest_finding_cursor(self, after: str) -> str | None:
+        """Latest `(created_at|id)` across all findings after `after`, so notification polling
+        advances past hidden severities instead of re-notifying old history when `min_severity`
+        is lowered later."""
+        at, _, last = after.partition("|")
+        with self.db() as db:
+            row = db.execute(
+                "SELECT created_at, id FROM findings "
+                "WHERE created_at > ? OR (created_at = ? AND id > ?) "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (at, at, last if last else "\uffff"),
+            ).fetchone()
+        return f"{row['created_at']}|{row['id']}" if row else None
+
     def take_for_steering(
         self,
         session: str,
@@ -392,11 +410,12 @@ class Store:
             return [dict(row) for row in rows]
 
     def findings_since(self, since: str) -> list[dict[str, Any]]:
-        """How many findings of each category and status were made since `since`."""
+        """How many visible findings of each category and status were made since `since`."""
         with self.db() as db:
             rows = db.execute(
-                "SELECT category, status, COUNT(*) AS n FROM findings WHERE created_at >= ? "
-                "GROUP BY category, status",
+                f"SELECT f.category, f.status, COUNT(*) AS n FROM findings f "
+                f"WHERE f.created_at >= ? AND {self.shown('f')} "
+                "GROUP BY f.category, f.status",
                 (since,),
             )
             return [dict(row) for row in rows]

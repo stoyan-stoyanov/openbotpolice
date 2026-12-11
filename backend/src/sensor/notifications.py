@@ -71,7 +71,11 @@ def pending(store: Store, after: str | None) -> dict[str, Any]:
     if not after:
         return {"cursor": now_iso(), "sound": prefs["sound"], "items": []}
     found = store.new_findings(after)
-    cursor = f"{found[-1]['created_at']}|{found[-1]['id']}" if found else after
+    cursor = (
+        f"{found[-1]['created_at']}|{found[-1]['id']}"
+        if found
+        else (store.latest_finding_cursor(after) or after)
+    )
     fresh = [f for f in found if f["status"] == "open"]
     if not prefs["desktop"] or not fresh:
         return {"cursor": cursor, "sound": prefs["sound"], "items": []}

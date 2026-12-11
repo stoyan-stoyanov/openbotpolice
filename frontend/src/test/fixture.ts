@@ -15,7 +15,7 @@ export const settings: Settings = {
   model: { provider: "openai", model: "m" },
   onboarded: true,
   reasoning: false,
-  show_low: false,
+  min_severity: "medium",
   checklist: false,
   sources: ["claude"],
   steer: false,

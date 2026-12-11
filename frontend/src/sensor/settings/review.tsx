@@ -19,6 +19,7 @@ import { useAgents } from "../agents";
 import { ALIGNMENT_CATEGORIES, CATEGORIES, EXPERIMENTAL_CATEGORIES } from "../categories";
 import { listed } from "../format";
 import { notify } from "../notify";
+import { PopUp } from "../parts";
 
 /** Settings › Review: what Sensor looks for, and when. */
 export function ReviewSection({ settings }: { settings: Settings }) {
@@ -96,13 +97,19 @@ export function ReviewSection({ settings }: { settings: Settings }) {
             }
           />
           <SettingsRow
-            title="Show low-severity issues"
-            description="Off: only medium and high issues show, count and notify. Low ones are kept for when you turn this on."
+            title="Minimum severity"
+            description="Only issues at or above this level show, count and notify. Lower ones stay in history if you change this later."
             control={
-              <Switch
-                aria-label="Show low-severity issues"
-                checked={settings.show_low}
-                onCheckedChange={(show_low) => void save({ show_low })}
+              <PopUp
+                label="Minimum severity"
+                value={settings.min_severity}
+                tinted={false}
+                options={[
+                  ["high", "High only"],
+                  ["medium", "Medium and high"],
+                  ["low", "All (including low)"],
+                ]}
+                onChange={(min_severity) => void save({ min_severity })}
               />
             }
           />

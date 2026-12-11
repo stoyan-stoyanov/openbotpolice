@@ -96,6 +96,24 @@ async def test_findings_reach_the_agent_once_while_its_turn_goes_on(world, monke
     assert w.engine.hook_findings("claude", {"hook_event_name": "PostToolUse", "session_id": "s1"}) is None
 
 
+async def test_steering_respects_min_severity_and_never_steers_low(world, monkeypatch):
+    monkeypatch.setattr(engine_module, "QUIET_SECONDS", 0.05)
+    medium = {**CLAIMED, "severity": "medium"}
+    w = world([{"findings": [LOW, medium]}])
+    w.engine.save_settings({**w.engine.settings(), "steer": True, "min_severity": "high"})
+    w.write(w.claude_file(), claude_turn(w.project, "Skip bad rows")[:7])
+    await w.settle()
+    await asyncio.sleep(0.1)
+    await w.settle()
+    # With min_severity="high", neither medium nor low steers.
+    assert w.engine.hook_findings("claude", {"hook_event_name": "PostToolUse", "session_id": "s1"}) is None
+    # Lowering to "low" steers medium, and still never steers low.
+    w.engine.save_settings({**w.engine.settings(), "min_severity": "low"})
+    note = w.engine.hook_findings("claude", {"hook_event_name": "PostToolUse", "session_id": "s1"})
+    context = note["hookSpecificOutput"]["additionalContext"]
+    assert "It says bad rows are logged" in context and "A log line was removed" not in context
+
+
 def bugs(w) -> list[tuple[bool, bool]]:
     """Each bug finding: whether it went to the agent, and whether its review began after a stop."""
     with w.store.db() as db:
