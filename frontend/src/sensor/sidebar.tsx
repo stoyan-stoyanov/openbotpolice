@@ -1,5 +1,5 @@
-import { LayoutGrid, Settings as SettingsIcon } from "lucide-react";
-import { useAppUpdate } from "@/lib/app-update";
+import { ArrowUpCircle, LayoutGrid, LoaderCircle, Settings as SettingsIcon } from "lucide-react";
+import { installUpdate, restartToUpdate, useAppUpdate } from "@/lib/app-update";
 import { useBoard, useSession } from "./board";
 import { projectTitle } from "./format";
 import { byProject, projectKey, rows } from "./grouping";
@@ -18,8 +18,6 @@ export function ProjectsNav() {
   const sessions = useBoard((state) => state.sessions);
   const findings = useBoard((state) => state.findings);
   const openCount = useSensor((state) => state.state?.counts.open ?? 0);
-  const update = useAppUpdate();
-  const updateReady = update.status === "available" || update.status === "ready";
   const projects = byProject(rows(sessions, findings));
   // The item in view: the project chosen, or the one of the session open.
   const known = useSession(session);
@@ -60,18 +58,40 @@ export function ProjectsNav() {
         {projects.length ? null : <p className="sensor-side-empty">No sessions this week</p>}
       </nav>
       <div className="sensor-side-foot">
+        <UpdateButton />
         <button type="button" className="sensor-side-item" onClick={() => openPage("settings")}>
           <SettingsIcon className="sensor-glyph" aria-hidden="true" />
           <span className="sensor-side-label">Settings</span>
-          {updateReady ? (
-            <span
-              className="sensor-update-dot"
-              title={`Version ${update.next} is available`}
-              aria-label={`Version ${update.next} is available`}
-            />
-          ) : null}
         </button>
       </div>
     </>
+  );
+}
+
+/** Shown only when a newer release is available: installs it and restarts into it. */
+function UpdateButton() {
+  const update = useAppUpdate();
+  if (update.status !== "available" && update.status !== "installing" && update.status !== "ready")
+    return null;
+  return (
+    <button
+      type="button"
+      className="sensor-side-item sensor-side-update"
+      disabled={update.status === "installing"}
+      onClick={() => void (update.status === "ready" ? restartToUpdate() : installUpdate())}
+    >
+      {update.status === "installing" ? (
+        <LoaderCircle className="sensor-glyph accent animate-spin" aria-hidden="true" />
+      ) : (
+        <ArrowUpCircle className="sensor-glyph accent" aria-hidden="true" />
+      )}
+      <span className="sensor-side-label">
+        {update.status === "installing"
+          ? `Updating to ${update.next}…`
+          : update.status === "ready"
+            ? "Restart to finish updating"
+            : `Update to ${update.next}`}
+      </span>
+    </button>
   );
 }
