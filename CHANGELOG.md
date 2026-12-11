@@ -4,6 +4,8 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.1.2 - 2026-12-11
+
 ### Added
 
 - Signed in-app auto-updates on macOS and Linux AppImage: Open Bot Police checks GitHub Releases on launch and periodically, shows release notes in **Settings › About**, and updates with **Install and restart**.

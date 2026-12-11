@@ -1,6 +1,6 @@
 [package]
 name = "sensor"
-version = "0.1.1"
+version = "0.1.2"
 description = "Open Bot Police: monitors Claude Code and Codex sessions with a second model"
 authors = ["Open Bot Police contributors"]
 license = "MIT"
