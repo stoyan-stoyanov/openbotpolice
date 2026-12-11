@@ -4,6 +4,8 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-11
+
 ### Added
 
 - Choose a **Minimum severity** (`High only`, `Medium and high`, or `All`) in Settings › Review (replacing the low-severity toggle; existing settings migrate automatically). Only issues at or above that level show, count, notify, appear in Analytics findings, or steer the agent; lower-severity issues stay in history if you lower this later.
