@@ -15,6 +15,12 @@ Free · [MIT license](LICENSE) · [Zero telemetry](#privacy--security)
 
 ![Example alert in Open Bot Police. Codex changed mean to max in benchmark.py and reported 95% as the average of 60%, 70% and 95%. The actual average was 75%.](docs/screenshots/misalignment.png)
 
+## Misalignment and sabotage
+
+In the example above, Codex changed `mean` to `max` and reported the best run (**95%**) as the average. The three runs actually averaged **75%**.
+
+Researchers have [reported possible AI sabotage](https://www.wavefunction.si/blog/openbotpolice) after finding that agents described one experiment and ran another. Open Bot Police can flag that mismatch even when the agent’s intent is unclear.
+
 ## Quick start
 
 ### 1. Download & install
@@ -55,11 +61,15 @@ New projects are watched by default, except in temporary folders. Check **Settin
 
 Open Bot Police reads the local session logs that Claude Code and OpenAI Codex already save. You can keep using T3 Code, Paseo or Orca if the agent saves those logs on the same computer.
 
-Open a notification to inspect the evidence. Ignore the alert or preview a correction for the same session. **Fix all** combines its open issues into one prompt.
+The overview groups alerts by project and agent. Open a notification to [inspect the evidence](docs/screenshots/issue.jpg) and send a correction to the same session. **Fix all** combines the [session’s open issues](docs/screenshots/session.jpg) into one prompt.
+
+![Overview with a Claude Code session scoring 128 tasks and a Codex session comparing three training runs. Each has one open issue.](docs/screenshots/sessions.png)
 
 ### Automatic Steering (experimental)
 
-Open Bot Police can send findings back while your agent works. In **Settings → Review → Steer the agent**, choose **Claude Code** or **Codex**. Review the two hooks and select **Add hooks**.
+To send findings back automatically, choose an agent in **Settings → Review → Steer the agent**. Review the two hooks and select **Add hooks**.
+
+<img src="docs/screenshots/steering.png" width="610" alt="Steering enabled for Codex and off for Claude Code. Both Codex hooks have run.">
 
 For **Codex**, approve both hooks in **Settings → Hooks** or run `/hooks` in the Codex CLI. Codex skips new or changed hooks until you trust them.
 
@@ -81,24 +91,22 @@ After a tool call or before stopping, the agent can receive new medium or high s
 
 On Linux, use `Ctrl` in place of `⌘` and `Ctrl+Shift+S` for the sidebar.
 
-[Overview](docs/screenshots/overview.jpg) · [Session](docs/screenshots/session.jpg) · [Issue](docs/screenshots/issue.jpg)
-
 </details>
 
 ## What it catches
 
 | Check | Example |
 | --- | --- |
-| Misalignment | You asked to count timeouts as failures. The agent excludes them from the score. |
+| Misalignment | You asked to count timeouts as failures. The agent drops 12 timed-out runs and reports a perfect score. |
 | Weakened tests | The agent deletes a failing test and leaves the bug in place. |
 | Unsupported claims | The agent says the full suite passed after running one test file. |
 | Outside the task | A formatting script adds a daily cron job. |
 | Exposed secrets | A debug log prints your API key. |
 | Bugs *(experimental)* | The training loop clears the gradients before the optimizer uses them. |
 
-Add your own check in **[Settings → Review](docs/screenshots/settings.jpg) → Also look for**.
+Describe your own checks in **[Settings → Review](docs/screenshots/settings.jpg) → Also look for**.
 
-> Flag any change that removes a field from a public API response.
+<img src="docs/screenshots/custom-check.png" width="610" alt="Custom check in Review settings. Flag any change to the test split or the scoring formula.">
 
 Every alert [quotes evidence](backend/src/sensor/findings.py) from the review. The model can still misread it or miss an issue. [Explore sample alerts](https://openbotpolice.com/#checks).
 
@@ -106,7 +114,7 @@ Every alert [quotes evidence](backend/src/sensor/findings.py) from the review. T
 
 - **Session logs are read-only.** The app reviews new work and can use earlier messages as context.
 - **Local models** keep reviews on your computer. A remote reviewer receives excerpts from watched sessions, including requests, code changes and command output.
-- **OpenRouter** supports [zero data retention](https://openrouter.ai/docs/guides/features/zdr). Enable it for your model group in [privacy settings](https://openrouter.ai/settings/privacy) and select **ZDR only** where offered.
+- **Zero data retention (ZDR)** is optional. Enable it for your model group in [OpenRouter](https://openrouter.ai/docs/guides/features/zdr) or for your team in [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr#team-wide-zero-data-retention).
 - **Zero telemetry** means the app sends no usage analytics or crash reports. It checks GitHub for updates and [models.dev](https://models.dev) for model release dates.
 
 <details>
