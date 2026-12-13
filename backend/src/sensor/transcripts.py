@@ -87,6 +87,8 @@ class Context:
     request: str = ""
     # When the turn the agent is on began: steering sends only what was found since.
     turn_at: str = ""
+    # When available, the agent's own id for matching a hook to the turn we have read.
+    turn_id: str = ""
     # The messages that started the session's last few turns, as [time, text], oldest first: a
     # later turn can widen what's in scope, and a helper is judged by the one current when it began.
     requests: list[list[str]] = field(default_factory=list)

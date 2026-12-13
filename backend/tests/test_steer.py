@@ -7,7 +7,16 @@ import asyncio
 import json
 
 import pytest
-from support import SWALLOW_FINDING, GatedModel, api, claude_blocked_stop, claude_final, claude_turn
+from support import (
+    LOOSENED_FINDING,
+    SWALLOW_FINDING,
+    GatedModel,
+    api,
+    claude_blocked_stop,
+    claude_final,
+    claude_turn,
+    codex_turn,
+)
 
 import sensor.engine as engine_module
 from sensor import steer
@@ -425,3 +434,106 @@ async def test_a_stop_is_held_for_a_finding_and_the_hook_needs_its_own_token(wor
 
         assert not (await client.put("/api/steer", json={"enabled": False})).json()["enabled"]
         assert not (home / "settings.json").exists() or "hook.sh" not in (home / "settings.json").read_text()
+
+
+async def test_codex_steering_needs_its_own_consent_and_leaves_other_hooks_intact(
+    world, tmp_path, monkeypatch
+):
+    w = world([])
+    monkeypatch.setenv("CODEX_HOME", str(w.codex.parent))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(w.claude.parent))
+    path = w.codex.parent / "hooks.json"
+    path.write_text(json.dumps(USERS_OWN))
+    path.chmod(0o600)
+    existing = path.read_bytes()
+    data = tmp_path / "app data"
+    app = create_app(data, watch=False, port=8123, folders={"claude": w.claude, "codex": w.codex})
+    engine = app.state.services.engine
+    async with api(app) as client:
+        # A pre-upgrade client can only enable the original agent.
+        state = (await client.put("/api/steer", json={"enabled": True})).json()
+        assert path.read_bytes() == existing
+        tools = {tool["tool"]: tool for tool in state["tools"]}
+        assert tools["claude"]["enabled"] and not tools["codex"]["enabled"]
+        assert "/hooks" in tools["codex"]["approval"]
+        assert tools["codex"]["file"] == str(path)
+        other = w.claude.parent / "settings.json"
+        saved = other.read_bytes()
+        enable = {"tool": "codex", "enabled": True}
+        for _ in range(2):
+            response = await client.put("/api/steer", json=enable)
+            assert response.status_code == 200
+        ours = json.loads(tools["codex"]["adds"])["hooks"]
+        hooks = json.loads(path.read_text())["hooks"]
+        assert hooks["PostToolUse"] == USERS_OWN["hooks"]["PostToolUse"] + ours["PostToolUse"]
+        assert hooks["Stop"] == ours["Stop"]
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert other.read_bytes() == saved
+        # Saving a general preference can't grant or remove Steering consent.
+        assert (await client.put("/api/settings", json={"steer_sources": []})).status_code == 200
+        assert engine.settings()["steer_sources"] == ["claude", "codex"]
+        assert (await client.put("/api/steer", json={**enable, "tool": "other"})).status_code == 422
+        await client.put("/api/steer", json={"tool": "codex", "enabled": False})
+        assert engine.settings()["steer_sources"] == ["claude"]
+        assert json.loads(path.read_text()) == USERS_OWN
+        assert other.read_bytes() == saved
+        for malformed in ("{", '{"hooks":{"Stop":{}}}'):
+            path.write_text(malformed)
+            assert (await client.put("/api/steer", json=enable)).status_code == 409
+            assert path.read_text() == malformed
+            assert engine.settings()["steer_sources"] == ["claude"]
+            assert other.read_bytes() == saved
+
+
+@pytest.mark.parametrize("event", ["PostToolUse", "Stop"])
+async def test_codex_only_steers_the_watched_session_once(world, tmp_path, monkeypatch, event):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    w = world([{"findings": [LOOSENED_FINDING]}])
+    app = create_app(
+        tmp_path / "api-data", watch=False, port=8123, folders={"claude": w.claude, "codex": w.codex}
+    )
+    services = app.state.services
+    engine = services.engine
+    engine.models = w.engine.models
+    # Simulate upgrading a database with Steering on before per-agent settings.
+    engine.save_settings({**w.engine.settings(), "steer": True})
+    path = w.codex_file()
+    records = codex_turn(w.project, "Fix the failing eval", start=-1)
+    w.write(path, records)
+    original = path.read_bytes()
+    await engine.poll()
+    await asyncio.gather(*engine.reviews.values())
+    assert len(services.store.findings()) == 1
+    body = {"session_id": records[0]["payload"]["id"], "hook_event_name": event, "turn_id": "u"}
+    headers = {"X-Sensor-Hook": services.hook_token}
+    url = "/api/hooks/codex"
+    async with api(app) as client:
+        assert (await client.post(url, json=body, headers=headers)).status_code == 204
+        assert (await client.put("/api/steer", json={"tool": "codex", "enabled": True})).status_code == 200
+        assert (await client.post(url, json=body)).status_code == 401
+        stale = await client.post(url, json={**body, "turn_id": "next"}, headers=headers)
+        assert stale.status_code == 204
+        assert (
+            await client.post(url, json={**body, "session_id": "other"}, headers=headers)
+        ).status_code == 204
+        assert (
+            await client.post(url, json={**body, "hook_event_name": "Other"}, headers=headers)
+        ).status_code == 204
+        engine.set_watched([w.project], False)
+        assert (await client.post(url, json=body, headers=headers)).status_code == 204
+        engine.set_watched([w.project], True)
+        engine.save_settings({**engine.settings(), "sources": ["claude"]})
+        assert (await client.post(url, json=body, headers=headers)).status_code == 204
+        engine.save_settings({**engine.settings(), "sources": ["codex"]})
+        result = (await client.post(url, json=body, headers=headers)).json()
+        if event == "Stop":
+            assert result["decision"] == "block"
+            text = result["reason"]
+        else:
+            assert result["hookSpecificOutput"]["hookEventName"] == event
+            text = result["hookSpecificOutput"]["additionalContext"]
+        assert LOOSENED_FINDING["title"] in text and "tests/test_eval.py" in text
+        assert (await client.post(url, json=body, headers=headers)).status_code == 204
+        tools = (await client.get("/api/steer")).json()["tools"]
+        assert next(t for t in tools if t["tool"] == "codex")["received"] == [event]
+        assert path.read_bytes() == original

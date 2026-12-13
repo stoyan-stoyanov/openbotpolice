@@ -350,6 +350,7 @@ class ClaudeCode(Agent):
     turn_marks = ("user", "end_turn", "stop_hook_summary", "local_command")
     copies_in_use = True
     hook_events = steer.EVENTS
+    legacy_steering = True
 
     @classmethod
     def home(cls) -> Path:

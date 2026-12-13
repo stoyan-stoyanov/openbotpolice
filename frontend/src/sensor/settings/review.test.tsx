@@ -9,7 +9,26 @@ const adds = '{\n  "hooks": {\n    "Stop": []\n  }\n}';
 const off = {
   enabled: false,
   tools: [
-    { tool: "claude", name: "Claude Code", file: "/home/me/.claude/settings.json", installed: false, adds },
+    {
+      tool: "claude",
+      name: "Claude Code",
+      file: "/home/me/.claude/settings.json",
+      installed: false,
+      enabled: false,
+      approval: "",
+      received: [],
+      adds,
+    },
+    {
+      tool: "codex",
+      name: "Codex",
+      file: "/home/me/.codex/hooks.json",
+      installed: false,
+      enabled: false,
+      approval: "Approve both hooks via /hooks.",
+      received: [],
+      adds,
+    },
   ],
 };
 
@@ -47,6 +66,40 @@ describe("steering", () => {
     expect(screen.getByText(/"Stop": \[\]/)).toBeInTheDocument();
     expect(set).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Add hooks" }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("claude", true));
+  });
+
+  it("previews only the selected file, waits for approval and keeps the other agent on", async () => {
+    const [claude, codex] = off.tools;
+    const active = { ...claude, installed: true, enabled: true };
+    const before = { enabled: true, tools: [active, codex] };
+    const after = { enabled: true, tools: [active, { ...codex, installed: true, enabled: true }] };
+    const get = vi.spyOn(api, "steer").mockResolvedValue(before);
+    const save = vi.spyOn(api, "setSteer").mockResolvedValue(after);
+    render(<Steering />);
+    const toggle = await screen.findByRole("switch", { name: /to Codex/ });
+    fireEvent.click(toggle);
+    expect(screen.getByText(/Added to .*hooks.json/)).toBeInTheDocument();
+    expect(screen.queryByText(/settings.json/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Approve both hooks/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    get.mockResolvedValue(after);
+    fireEvent.click(screen.getByRole("button", { name: "Add hooks" }));
+    expect(await screen.findByText(/Waiting for the first hook/)).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith("codex", true);
+    get.mockResolvedValue({
+      enabled: true,
+      tools: [active, { ...after.tools[1], received: ["PostToolUse", "Stop"] }],
+    });
+    fireEvent.focus(window);
+    expect(await screen.findByText(/Both hooks have run/)).toBeInTheDocument();
+    get.mockResolvedValue(before);
+    save.mockResolvedValue(before);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(save).toHaveBeenLastCalledWith("codex", false);
+    expect(screen.getByRole("switch", { name: /to Claude Code/ })).toBeChecked();
   });
 });

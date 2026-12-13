@@ -26,7 +26,8 @@ export const api = {
   sessions: (days: number, limit?: number) =>
     request<Schemas["Session"][]>(`/api/sessions?days=${days}${limit ? `&limit=${limit}` : ""}`),
   steer: () => request<Schemas["SteerState"]>("/api/steer"),
-  setSteer: (enabled: boolean) => request<Schemas["SteerState"]>("/api/steer", json("PUT", { enabled })),
+  setSteer: (tool: string, enabled: boolean) =>
+    request<Schemas["SteerState"]>("/api/steer", json("PUT", { tool, enabled })),
   settings: () => request<Settings>("/api/settings"),
   saveSettings: (settings: Settings) => request<Settings>("/api/settings", json("PUT", settings)),
   projects: () => request<Project[]>("/api/projects"),

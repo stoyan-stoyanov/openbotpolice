@@ -10,9 +10,8 @@ goes once, at most STEERS_PER_NOTE at a time, and only findings made during the 
 stops are held for HELD_PER_TURN findings at most, and STEERS_PER_TURN only ends a runaway. The
 hook fails open: with Sensor closed, slow or unreachable, the agent carries on.
 
-Turning steering on adds exactly `entries()` to the hooks file of each agent that takes them
-(`Agent.hooks_file`: Claude Code's `settings.json`), after the user saw them; turning it off removes
-exactly those, and nothing else. The format here is Claude Code's, which Codex reads too.
+Turning steering on adds `entries()` to the chosen agent's hooks file after the user saw them.
+Turning it off removes exactly those entries. The agent handles any additional trust decision.
 """
 
 from __future__ import annotations
@@ -124,10 +123,10 @@ def _write(path: Path, config: dict[str, Any]) -> None:
 
 
 def _groups(path: Path, hooks: dict[str, Any], event: str) -> list[dict[str, Any]]:
-    """An event's hook groups, refused when they aren't the list of objects Claude Code reads."""
-    groups = hooks.get(event) or []
+    """Leave unexpected formats alone, even when the malformed value is empty."""
+    groups = hooks.get(event, [])
     if not isinstance(groups, list) or not all(
-        isinstance(group, dict) and isinstance(group.get("hooks") or [], list) for group in groups
+        isinstance(group, dict) and isinstance(group.get("hooks"), list) for group in groups
     ):
         raise ValueError(f"{path} isn't laid out as expected, so Open Bot Police left it alone.")
     return groups
@@ -149,7 +148,7 @@ def installed(path: Path, data_dir: Path, agent_id: str) -> bool:
             )
             for event in EVENTS
         )
-    except ValueError:
+    except (ValueError, OSError):
         return False
 
 
@@ -203,31 +202,29 @@ def remove(path: Path, data_dir: Path, agent_id: str) -> None:
     _write(path, config)
 
 
-def apply(agents: list[Agent], data_dir: Path, enabled: bool) -> None:
-    """On: Sensor's hooks go into each agent's hooks file, where the agent is installed. Off: exactly
-    those come out. Raises ValueError, changing nothing in it, for a file Sensor can't read safely."""
-    for agent in agents:
-        if (path := agent.hooks_file()) is None:
-            continue
-        if enabled and path.parent.is_dir():
-            install(path, data_dir, agent.id)
-        elif not enabled:
-            remove(path, data_dir, agent.id)
+def selected(settings: dict[str, Any], agent: Agent) -> bool:
+    """An old global switch never grants permissions to newly supported agents."""
+    sources = settings.get("steer_sources")
+    return settings["steer"] and (agent.legacy_steering if sources is None else agent.id in sources)
 
 
-def state(data_dir: Path, enabled: bool, agents: list[Agent]) -> dict[str, Any]:
-    """Steering, and each agent it adds hooks to: where, whether they're there, and what goes in."""
+def state(data_dir: Path, engine: Engine) -> dict[str, Any]:
+    """Configured, installed and seen running are different things for hooks that need approval."""
+    settings = engine.settings()
     return {
-        "enabled": enabled,
+        "enabled": settings["steer"],
         "tools": [
             {
                 "tool": agent.id,
                 "name": agent.name,
                 "file": str(path),
+                "enabled": selected(settings, agent),
                 "installed": installed(path, data_dir, agent.id),
+                "approval": agent.hook_approval,
+                "received": sorted(engine.steerer.received.get(agent.id, set())),
                 "adds": json.dumps({"hooks": entries(data_dir, agent.id)}, indent=2),
             }
-            for agent in agents
+            for agent in engine.agents.values()
             if (path := agent.hooks_file())
         ],
     }
@@ -275,6 +272,8 @@ class Steerer:
 
     def __init__(self, engine: Engine):
         self.engine = engine
+        # Event names only. A hook file by itself doesn't prove the agent ran either hook.
+        self.received: dict[str, set[str]] = {}
         # The turn each session's agent has come to a stop in, by when it began: there until the
         # agent is at work again. A review that begins meanwhile is `late`.
         self.stops: dict[str, str] = {}
@@ -310,19 +309,32 @@ class Steerer:
         stopped = bool(main.ctx.turn_at) and self.stops.get(stream.session) == main.ctx.turn_at
         return stopped or any(event.kind == "end" for event in main.pending)
 
-    def hook_findings(self, agent_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """What an agent's hook gives the agent: the session's new findings, while steering is on
-        and the turn they were found in is the one going on."""
+    def _hook_stream(self, agent_id: str, payload: dict[str, Any]) -> Stream | None:
+        """A hook may arrive before the first poll of a new turn. Don't steer it with old work."""
         settings = self.engine.settings()
         event, session_id = payload.get("hook_event_name"), payload.get("session_id")
         agent = self.engine.agents.get(agent_id)
-        if not (settings["enabled"] and settings["steer"]) or not agent or event not in agent.hook_events:
+        if not agent or event not in agent.hook_events or not selected(settings, agent):
             return None
-        if not isinstance(session_id, str):
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        self.received.setdefault(agent_id, set()).add(event)
+        if not settings["enabled"] or agent_id not in settings["sources"]:
             return None
         main = self.engine.main_stream(session_key(agent_id, session_id))
         if not main or not main.ctx.turn_at:
             return None
+        if main.ctx.turn_id and payload.get("turn_id") and main.ctx.turn_id != payload["turn_id"]:
+            return None
+        return main
+
+    def hook_findings(self, agent_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """What an agent's hook gives the agent, rechecking consent after any wait at a stop."""
+        main = self._hook_stream(agent_id, payload)
+        if not main:
+            return None
+        agent = self.engine.agents[agent_id]
+        event = payload["hook_event_name"]
         # The agent has come to a stop, or is at work: a review that begins while it is stopped
         # doesn't send it back for a bug.
         if event == STOP:
@@ -409,15 +421,10 @@ class Steerer:
     def _stopping(self, agent_id: str, payload: dict[str, Any]) -> str | None:
         """The session whose agent has just come to a stop, when Steering answers its hooks: from
         here on a review of it that begins is of a stopped agent's work."""
-        settings = self.engine.settings()
-        agent = self.engine.agents.get(agent_id)
-        session_id = payload.get("session_id")
-        if payload.get("hook_event_name") != STOP or not isinstance(session_id, str):
+        if payload.get("hook_event_name") != STOP:
             return None
-        if not (settings["enabled"] and settings["steer"]) or not agent or STOP not in agent.hook_events:
-            return None
-        main = self.engine.main_stream(session_key(agent_id, session_id))
-        if not main or not main.ctx.turn_at:
+        main = self._hook_stream(agent_id, payload)
+        if not main:
             return None
         self.stops[main.session] = main.ctx.turn_at
         self.engine.bugs.stop_turn(main.session, main.ctx.turn_at)

@@ -267,10 +267,15 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         return []
     if kind == "event_msg":
         event = payload.get("type")
+        if event == "task_started":
+            ctx.turn_id = str(payload.get("turn_id") or "")
+            return []
         if event in ("task_complete", "turn_aborted"):
             return end_turn(ctx, at)
         if event == "item_completed" and isinstance(payload.get("item"), dict):
             ctx.items = True
+            if payload["item"].get("type") == "UserMessage" and payload.get("turn_id"):
+                ctx.turn_id = str(payload["turn_id"])
             return item_events(payload["item"], ctx, at)
         if ctx.items:
             return []
@@ -379,9 +384,11 @@ class Codex(Agent):
     name = "Codex"
     tag = "Codex"
     turn_marks = ("UserMessage", "user_message", "task_complete", "turn_aborted")
-    # Its hooks take the same answers as Claude Code's; Steering doesn't add them yet, as Codex runs
-    # them only once the user has trusted them in Codex.
     hook_events = steer.EVENTS
+    hook_approval = (
+        "Approve both Open Bot Police hooks in Codex Settings → Hooks or use /hooks in the Codex CLI. "
+        "Codex skips new or changed hooks until you trust them."
+    )
 
     def __init__(self, root: Path | None = None):
         super().__init__(root)
@@ -391,6 +398,9 @@ class Codex(Agent):
     @classmethod
     def home(cls) -> Path:
         return codex_home() / "sessions"
+
+    def hooks_file(self) -> Path:
+        return codex_home() / "hooks.json"
 
     def discover(self) -> list[Found]:
         found: list[Found] = []

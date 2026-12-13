@@ -102,27 +102,45 @@ async def put_settings(payload: api.SettingsUpdate, services: ServicesDep) -> di
             raise HTTPException(422, str(error)) from error
         settings["model"] = payload.model.model_dump(exclude_none=True)
     # Steering goes with the hooks it added: only /api/steer turns it on or off.
-    settings["steer"] = engine.settings()["steer"]
+    current = engine.settings()
+    settings["steer"] = current["steer"]
+    if "steer_sources" in current:
+        settings["steer_sources"] = current["steer_sources"]
     return engine.save_settings(settings)
 
 
 @router.get("/api/steer", response_model=api.SteerState)
 async def get_steer(services: ServicesDep) -> dict[str, Any]:
-    agents = list(services.engine.agents.values())
-    return steering.state(services.data_dir, services.engine.settings()["steer"], agents)
+    return steering.state(services.data_dir, services.engine)
 
 
 @router.put("/api/steer", response_model=api.SteerState)
 async def put_steer(payload: api.SteerUpdate, services: ServicesDep) -> dict[str, Any]:
-    """On: Sensor's hooks go into each agent's hooks file; off: exactly those come out."""
+    """A user can authorize just one agent at a time, even after an upgrade."""
     engine = services.engine
-    agents = list(engine.agents.values())
+    agent = (
+        engine.agents.get(payload.tool)
+        if payload.tool is not None
+        else next((a for a in engine.agents.values() if a.legacy_steering), None)
+    )
+    if not agent or not (path := agent.hooks_file()):
+        raise HTTPException(422, "Choose an agent that supports Steering.")
+    settings = engine.settings()
+    selected = {a.id for a in engine.agents.values() if steering.selected(settings, a)}
     try:
-        steering.apply(agents, services.data_dir, payload.enabled)
-    except ValueError as error:
+        if payload.enabled:
+            if not path.parent.is_dir():
+                raise ValueError(f"Open {agent.name} once before adding hooks.")
+            steering.install(path, services.data_dir, agent.id)
+            selected.add(agent.id)
+        else:
+            steering.remove(path, services.data_dir, agent.id)
+            selected.discard(agent.id)
+    except (ValueError, OSError) as error:
         raise HTTPException(409, str(error)) from error
-    engine.save_settings({**engine.settings(), "steer": payload.enabled})
-    return steering.state(services.data_dir, payload.enabled, agents)
+    engine.steerer.received.pop(agent.id, None)
+    engine.save_settings({**settings, "steer": bool(selected), "steer_sources": sorted(selected)})
+    return steering.state(services.data_dir, engine)
 
 
 def _projects(services: Services) -> list[dict[str, Any]]:

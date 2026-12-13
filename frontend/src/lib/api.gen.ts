@@ -485,7 +485,7 @@ export interface paths {
     get: operations["get_steer_api_steer_get"];
     /**
      * Put Steer
-     * @description On: Sensor's hooks go into each agent's hooks file; off: exactly those come out.
+     * @description A user can authorize just one agent at a time, even after an upgrade.
      */
     put: operations["put_steer_api_steer_put"];
     post?: never;
@@ -1240,12 +1240,18 @@ export interface components {
     SteerTool: {
       /** Adds */
       adds: string;
+      /** Approval */
+      approval: string;
+      /** Enabled */
+      enabled: boolean;
       /** File */
       file: string;
       /** Installed */
       installed: boolean;
       /** Name */
       name: string;
+      /** Received */
+      received: string[];
       /** Tool */
       tool: string;
     };
@@ -1253,6 +1259,8 @@ export interface components {
     SteerUpdate: {
       /** Enabled */
       enabled: boolean;
+      /** Tool */
+      tool?: string | null;
     };
     /** Totals */
     Totals: {
