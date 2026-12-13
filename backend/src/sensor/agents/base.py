@@ -27,6 +27,9 @@ class Agent:
     copies_in_use: ClassVar[bool] = False
     # The hook events Sensor answers for it, when the agent's hooks call Sensor.
     hook_events: ClassVar[tuple[str, ...]] = ()
+    # Before per-agent switches, only agents marked here were covered by the old setting.
+    legacy_steering: ClassVar[bool] = False
+    hook_approval: ClassVar[str] = ""
 
     def __init__(self, root: Path | None = None):
         # The folder its sessions are read from: `home()`, unless a test gives another. Only the
@@ -132,7 +135,7 @@ class Agent:
         return handoff.copy(f"Sensor can't send to {self.name} yet, so the prompt was copied.")
 
     def hooks_file(self) -> Path | None:
-        """Where Steering adds Sensor's hooks, in Claude Code's format; None when it doesn't."""
+        """Where Steering adds Sensor's JSON hooks, or None when unsupported."""
         return None
 
     @classmethod

@@ -360,7 +360,7 @@ class Store:
                 "SELECT COUNT(*) FROM findings WHERE session = ? AND steered >= ?", (session, since)
             ).fetchone()[0]
             rows = db.execute(
-                f"SELECT * FROM findings WHERE session = ? AND status = 'open' AND steered IS NULL "
+                f"SELECT * FROM findings f WHERE {WATCHED.format('f')} AND session = ? AND status = 'open' AND steered IS NULL "
                 f"AND created_at >= ? AND severity IN ({marks}) "
                 f"AND NOT (late = 1 AND category IN ({left_out})) ORDER BY created_at LIMIT ?",
                 (session, since, *severities, *not_late, max(0, min(per_note, per_turn - sent))),
@@ -376,7 +376,7 @@ class Store:
         left_out = ",".join("?" for _ in not_late)
         with self.db() as db:
             return db.execute(
-                f"SELECT COUNT(*) FROM findings WHERE session = ? AND status = 'open' AND steered IS NULL "
+                f"SELECT COUNT(*) FROM findings f WHERE {WATCHED.format('f')} AND session = ? AND status = 'open' AND steered IS NULL "
                 f"AND created_at >= ? AND severity IN ({marks}) "
                 f"AND NOT (late = 1 AND category IN ({left_out}))",
                 (session, since, *severities, *not_late),

@@ -39,7 +39,7 @@ Each agent is a class in `backend/src/sensor/agents/<id>.py`, listed in `agents/
 | `repository_of(folder)`, `worktree(folder)` | The repository of one of its worktree folders that's gone; a worktree's repository and name, for display | `<repo>/.claude/worktrees/<name>` | The other worktrees of that name; no display name |
 | `send(send)` | How a prompt gets into a session, given a `handoff.Send` | The Claude app's link, or `claude --resume <id> -p` | `codex queue` and the app's wake link, or `codex exec resume` |
 | `copies_in_use` | Whether a session in use gets the prompt copied instead | Yes | No: Codex queues it |
-| `hooks_file()`, `hook_events`, `hook_answer()` | Where Steering adds Sensor's hooks, which hook events Sensor answers, and how | `settings.json`; `PostToolUse` and `Stop` | Answers the same events; adds no hooks yet |
+| `hooks_file()`, `hook_events`, `hook_answer()` | Where Steering adds Sensor's hooks, which hook events Sensor answers, and how | `settings.json`; `PostToolUse` and `Stop` | `hooks.json` with the same events, subject to Codex approval |
 
 Anything an adapter leaves out has a plain default: no title, no helpers, nothing to send (the prompt is copied), no steering.
 
@@ -61,7 +61,9 @@ This is built with the first database agent rather than before, so its shape com
 
 `send` gets a `handoff.Send` (the session's id and folder, the prompt, whether the session is in use, and what runs it) and returns one of four outcomes, the same for every agent: `handoff.started`, `queued`, `copy` or `failed`. `Send.start(args)` runs the prompt as a new turn without a window, with the user's own settings and the prompt on stdin. The shared part is in `handoff.py`: one send per session at a time, runs Sensor started and how they ended, logs, and an environment without Sensor's token.
 
-Steering installs Sensor's hooks into an agent and removes exactly them. Today there's one kind, Claude Code's JSON hooks file (Codex reads the same format, but its hooks need trusting in Codex first, so it isn't steered yet). Hermes takes shell hooks in YAML, and opencode and OpenClaw take TypeScript plugins. Each would be an installer of its own, shown to the user before anything is written.
+Steering is off by default and configured separately for each agent. The adapter’s `hooks_file()` locates the file to preview and update. Disabling Steering removes only the entries for this app. On upgrade, the old switch applies only to Claude Code.
+
+Codex reads `$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`). The user must [review and trust both hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) in Codex Settings → Hooks or via `/hooks` in the CLI. Open Bot Police never grants trust. Settings shows which events have reached the app since launch. `PostToolUse` adds context and `Stop` can ask the agent to continue. A hook with a different turn ID cannot take the previous turn’s findings.
 
 ## The API and the interface
 

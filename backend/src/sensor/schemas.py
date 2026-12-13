@@ -50,6 +50,7 @@ class SettingsUpdate(BaseModel):
 
 class SteerUpdate(BaseModel):
     enabled: bool
+    tool: Source | None = None
 
 
 class SendRequest(BaseModel):
@@ -194,8 +195,11 @@ class SteerTool(TypedDict):
     name: str
     # Its hooks file, and exactly what steering adds to it.
     file: str
+    enabled: bool
     installed: bool
     adds: str
+    approval: str
+    received: list[str]
 
 
 class SteerState(TypedDict):

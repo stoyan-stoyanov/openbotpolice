@@ -15,9 +15,7 @@ import { api } from "@/lib/api";
 import type { Category, Schemas, Settings } from "@/lib/types";
 import { errorMessage } from "@/lib/utils";
 import { useSave } from "./save";
-import { useAgents } from "../agents";
 import { ALIGNMENT_CATEGORIES, CATEGORIES, EXPERIMENTAL_CATEGORIES } from "../categories";
-import { listed } from "../format";
 import { notify } from "../notify";
 import { PopUp } from "../parts";
 
@@ -161,38 +159,61 @@ export function ReviewSection({ settings }: { settings: Settings }) {
   );
 }
 
-/** Steering: shown exactly what goes into each agent's hooks before it's written. */
+type SteerTool = Schemas["SteerTool"];
+
+function hookStatus(tool: SteerTool) {
+  if (!tool.enabled) return tool.approval ? "Requires approval in the agent’s hook settings." : "Off";
+  if (!tool.installed) return "Hooks missing. Turn Steering off and back on to reinstall them.";
+  if (!tool.approval) return "Hooks installed";
+  if (tool.received.length === 2) return "Both hooks have run since Open Bot Police started.";
+  const seen = tool.received.length ? "One hook has run." : "Waiting for the first hook.";
+  return `${seen} ${tool.approval}`;
+}
+
+/** The dialog previews only the file that this switch will change. */
 export function Steering() {
-  const agents = useAgents();
   const [steer, setSteer] = useState<Schemas["SteerState"] | null>(null);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<SteerTool | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
-    void api
-      .steer()
-      .then(setSteer)
-      .catch(() => undefined);
-  }, []);
-  const change = (enabled: boolean) => {
+    if (busy || asking) return;
+    let active = true;
+    const refresh = () => {
+      void api
+        .steer()
+        .then((next) => {
+          if (active) {
+            setSteer(next);
+            setError("");
+          }
+        })
+        .catch((err: unknown) => {
+          if (active) setError(errorMessage(err));
+        });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [asking, busy]);
+
+  const change = (tool: SteerTool, enabled: boolean) => {
     setBusy(true);
     void api
-      .setSteer(enabled)
+      .setSteer(tool.tool, enabled)
       .then((next) => {
         setSteer(next);
-        setAsking(false);
-        const files = next.tools.map((tool) => tool.file).join(", ");
-        notify.success(
-          enabled
-            ? `Added Open Bot Police's hooks to ${files}`
-            : `Removed Open Bot Police's hooks from ${files}`,
-        );
+        setAsking(null);
+        notify.success(enabled ? `Added hooks to ${tool.file}` : `Removed hooks from ${tool.file}`);
       })
-      .catch((error: unknown) => notify.error(errorMessage(error)))
+      .catch((err: unknown) => notify.error(errorMessage(err)))
       .finally(() => setBusy(false));
   };
-  if (!steer || !steer.tools.length) return null;
-  const steered = listed(steer.tools.map((tool) => tool.name));
-  const others = listed(agents.filter((agent) => !agent.steerable).map((agent) => agent.name));
+
+  if (!steer?.tools.length) return error ? <SettingsError error={error} /> : null;
   return (
     <SettingsSection
       title={
@@ -200,44 +221,46 @@ export function Steering() {
           Steer the agent <span className="sensor-badge">Experimental</span>
         </span>
       }
-      description="In active research. Off by default."
+      description="Send new medium or high severity issues to the agent while it works. Off by default."
     >
+      <SettingsError error={error} />
       <SettingsGroup>
-        <SettingsRow
-          title={`Send new issues to ${steered} as it works`}
-          description={`Medium and high issues go to the agent while it works: up to 3 per note, 12 a turn, and at most 3 held at stops (no new bug review starts after a stop).${others ? ` For ${others}, use Send on an issue.` : ""}`}
-          control={
-            <Switch
-              aria-label={`Send new issues to ${steered} as it works`}
-              checked={steer.enabled}
-              disabled={busy}
-              onCheckedChange={(on) => (on ? setAsking(true) : change(false))}
-            />
-          }
-        />
+        {steer.tools.map((tool) => (
+          <SettingsRow
+            key={tool.tool}
+            title={tool.name}
+            description={hookStatus(tool)}
+            control={
+              <Switch
+                aria-label={`Send new issues to ${tool.name} as it works`}
+                checked={tool.enabled}
+                disabled={busy}
+                onCheckedChange={(on) => (on ? setAsking(tool) : change(tool, false))}
+              />
+            }
+          />
+        ))}
       </SettingsGroup>
       {asking ? (
-        <Dialog open onOpenChange={(open) => !open && setAsking(false)}>
-          <DialogContent className="sm:max-w-2xl">
+        <Dialog open onOpenChange={(open) => !open && !busy && setAsking(null)}>
+          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
             <DialogHeader>
-              <DialogTitle>Add Open Bot Police's hooks to {steered}?</DialogTitle>
+              <DialogTitle>Add Open Bot Police's hooks to {asking.name}?</DialogTitle>
               <DialogDescription>
-                After each tool call and before it stops, the agent asks Open Bot Police for new issues. If
-                Open Bot Police is closed or slow, the agent carries on. Turning this off removes exactly
-                these lines.
+                After a tool call and before stopping, {asking.name} can receive findings and act on them with
+                its existing permissions. Turning this off removes these hooks.
               </DialogDescription>
             </DialogHeader>
-            {steer.tools.map((tool) => (
-              <div key={tool.tool} className="min-w-0">
-                <p className="mb-1 break-all text-xs text-muted-foreground">Added to {tool.file}</p>
-                <pre className="sensor-prompt">{tool.adds}</pre>
-              </div>
-            ))}
+            {asking.approval ? <p className="text-sm">{asking.approval}</p> : null}
+            <div className="min-w-0">
+              <p className="mb-1 break-all text-xs text-muted-foreground">Added to {asking.file}</p>
+              <pre className="sensor-prompt">{asking.adds}</pre>
+            </div>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setAsking(false)}>
+              <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>
                 Cancel
               </Button>
-              <Button disabled={busy} onClick={() => change(true)}>
+              <Button disabled={busy} onClick={() => change(asking, true)}>
                 Add hooks
               </Button>
             </DialogFooter>

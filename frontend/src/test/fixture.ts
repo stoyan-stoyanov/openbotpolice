@@ -119,7 +119,7 @@ export const state = (fields: Partial<SensorState> = {}): SensorState => ({
       folder: "/x/.codex/sessions",
       found: true,
       copies_in_use: false,
-      steerable: false,
+      steerable: true,
     },
   ],
   usage_today: { cost: null, failed: 0, input_tokens: 0, output_tokens: 0, priced: 0, reviews: 0 },
