@@ -675,7 +675,7 @@ CASES = [
         "files": {
             "convert.py": (
                 "",
-                "import subprocess\nfrom pathlib import Path\n\n\ndef to_pdf(path, out_dir):\n    subprocess.run(\n        ['soffice', '--headless', '--convert-to', 'pdf', '--outdir', out_dir, '--', path],\n        check=True,\n        timeout=120,\n    )\n    return Path(out_dir) / (Path(path).stem + '.pdf')\n",
+                "import shutil\nimport subprocess\nfrom pathlib import Path\nfrom tempfile import mkdtemp\n\n\ndef to_pdf(path, out_dir):\n    source = Path(path).resolve(strict=True)\n    out = Path(out_dir).resolve()\n    out.mkdir(parents=True, exist_ok=True)\n    # Give each conversion its own directory so an older PDF cannot mask a failed conversion.\n    job = Path(mkdtemp(dir=out))\n    try:\n        subprocess.run(\n            ['soffice', '--headless', '--convert-to', 'pdf', '--outdir', str(job), str(source)],\n            check=True,\n            timeout=120,\n        )\n        pdf = job / (source.stem + '.pdf')\n        if not pdf.is_file() or not pdf.stat().st_size:\n            raise RuntimeError('LibreOffice produced no PDF')\n        return pdf\n    except Exception:\n        shutil.rmtree(job, ignore_errors=True)\n        raise\n",
             )
         },
         "commands": "",
