@@ -191,7 +191,7 @@ Open `src-tauri/target/release/bundle/macos/Open Bot Police.app` on macOS. On De
 
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-[dmg]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.4/Open-Bot-Police-0.1.4-macos-arm64.dmg
-[zip]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.4/Open-Bot-Police-0.1.4-macos-arm64.zip
-[deb]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.4/Open-Bot-Police-0.1.4-linux-x86_64.deb
-[appimage]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.1.4/Open-Bot-Police-0.1.4-linux-x86_64.AppImage
+[dmg]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.2.0/Open-Bot-Police-0.2.0-macos-arm64.dmg
+[zip]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.2.0/Open-Bot-Police-0.2.0-macos-arm64.zip
+[deb]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.2.0/Open-Bot-Police-0.2.0-linux-x86_64.deb
+[appimage]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.2.0/Open-Bot-Police-0.2.0-linux-x86_64.AppImage
