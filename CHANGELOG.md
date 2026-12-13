@@ -8,7 +8,7 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ### Added
 
-- Turn on experimental **Steering** separately for Codex and Claude Code in **Settings → Review**. Approve both hooks in Codex to send issues back as it works. Existing Claude Code settings stay the same.
+- Turn on experimental **Steering** separately for Codex and Claude Code in **Settings → Review**. Approve both hooks in Codex to send issues back as it works. Existing Claude Code settings stay the same. [#3](https://github.com/stoyan-stoyanov/openbotpolice/pull/3)
 
 ## 0.1.4 - 2026-12-11
 
