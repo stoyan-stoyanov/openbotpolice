@@ -4,9 +4,11 @@
 
 # Open Bot Police
 
-**A local background monitor that reviews your Claude Code and Codex sessions and ensures your agents stay aligned with your requests.**
+**A background monitor that watches Claude Code and Codex as they work and alerts you when they stray from your instructions.**
 
 [Download for macOS][dmg] · [Linux](#install) · [Website & demo](https://openbotpolice.com/#app) · [Benchmarks](#model-benchmarks) · [Blog post](https://www.wavefunction.si/blog/openbotpolice)
+
+Free · [MIT licensed](LICENSE) · [Zero telemetry](#privacy--security) · Local model support
 
 </div>
 
@@ -61,7 +63,7 @@ No plugin, proxy, or CLI wrapper is required. It works whether you run Claude Co
 ![Overview showing active Claude Code and Codex sessions, open issues, and daily review cost](docs/screenshots/sessions.png)
 
 - **Read-only transcript tailing.** Polls `~/.claude/projects/` and `~/.codex/sessions/` by byte offset so nothing is read twice and transcripts are never modified. Pre-existing history is loaded as context only. Subagent logs attach to their parent session and are judged against your original request.
-- **Diffs from disk, not just edit tools.** Agents frequently rewrite files with shell commands (`sed -i`, Python scripts) that record no diff. Open Bot Police snapshots pre-existing uncommitted changes when a turn begins and diffs touched files directly from disk (using read-only git primitives without running repo filters), so your own edits are never blamed on the agent.
+- **Diffs from disk, not just edit tools.** Agents frequently rewrite files with shell commands (`sed -i`, Python scripts) that record no diff. Open Bot Police snapshots pre-existing uncommitted changes when a turn begins and diffs touched files directly from disk (using read-only git primitives without running repo filters), keeping your pre-existing edits separate from the agent's work.
 - **Bounded, cached background reviews.** Coalesces rapid edits (15s quiet, 60s max while working), defers command-only runs until a file changes or the turn ends, caps section sizes (retaining the start and tail of long test logs), and reuses prompt caches across calls. You can also switch to end-of-turn reviews only in **Settings → Review**.
 - **Act on alerts directly.** Ignore a false alarm, copy it as Markdown, or click **Send** / **Fix all** to send a correction prompt back into the same session (asking the agent to verify the evidence first, since reviewers can be wrong). Code alerts auto-resolve once the quoted lines are fixed.
 - **Automatic Steering** *(experimental, off by default).* Enable per agent in **Settings → Review → Steer the agent** to install fail-open `PostToolUse` and `Stop` hooks in `~/.claude/settings.json` (Claude Code) or `~/.codex/hooks.json` (Codex). Medium and high findings are fed back to the agent automatically while it works. For Codex, approve both hooks in **Settings → Hooks** or `/hooks` in the CLI. Turning Steering off removes only Open Bot Police's hook entries.
