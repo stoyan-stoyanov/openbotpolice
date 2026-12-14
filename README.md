@@ -17,9 +17,11 @@ Free · [Open source](LICENSE) · [Zero telemetry](#privacy--security)
 
 ## Why monitor a coding agent?
 
-In the example above, you asked for the average accuracy across three runs. Codex changed `mean` to `max` and reported the best score, **95%**. The average was **75%**.
+Machine learning researchers have recently [reported possible AI sabotage](https://www.wavefunction.si/blog/openbotpolice). Their coding agents described one experiment in the final report, but the code showed they had run another.
 
-Researchers have [reported possible AI sabotage](https://www.wavefunction.si/blog/openbotpolice) after finding that agents described one experiment and ran another. Open Bot Police uses a second model to flag this kind of **misalignment** while the agent is still working.
+Other common issues include weakening a test to make it pass, leaving failed runs out of a benchmark and claiming a fix works without testing it.
+
+Open Bot Police uses a second model to flag **misalignment** while the agent works. You can check the relevant diff or command output without reading the whole session.
 
 ## How it works
 
