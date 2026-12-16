@@ -88,6 +88,38 @@ describe("a run Sensor started", () => {
   });
 });
 
+describe("a prompt waiting for an open session's turn to end", () => {
+  const waiting = (status: "queued" | "sent" | "unsent", detail = "") => ({
+    session: "claude:s1",
+    agent: "Claude Code",
+    status,
+    detail,
+    started_at: "2026-11-30T16:00:04+00:00",
+    ended_at: status === "queued" ? null : "2026-11-30T16:00:30+00:00",
+  });
+  const sessions = [session("claude:s1")];
+
+  it("is reported once, when the agent has it", () => {
+    const success = vi.spyOn(notify, "success").mockImplementation(() => undefined);
+    reportRuns(state({ sessions, runs: [waiting("queued")] }));
+    expect(success).not.toHaveBeenCalled();
+    const taken = state({ sessions, runs: [waiting("sent")] });
+    reportRuns(taken);
+    reportRuns(taken);
+    expect(success).toHaveBeenCalledTimes(1);
+    expect(success).toHaveBeenCalledWith("Claude Code is working on the fix in Session claude:s1.");
+  });
+
+  it("says so when the session closed first", () => {
+    const error = vi.spyOn(notify, "error").mockImplementation(() => undefined);
+    reportRuns(state({ sessions, runs: [waiting("queued")] }));
+    reportRuns(state({ sessions, runs: [waiting("unsent", "That session closed before its turn ended.")] }));
+    expect(error).toHaveBeenCalledWith(
+      "Not sent to Session claude:s1. That session closed before its turn ended.",
+    );
+  });
+});
+
 describe("relative times", () => {
   it("move on while the engine has nothing new", async () => {
     const now = Date.now();
@@ -97,9 +129,11 @@ describe("relative times", () => {
     useBoard.setState({ sessions: [s1], findings: [finding("f1", "claude:s1", "A bug")] });
     useClock.setState({ now });
     render(<OverviewPage />);
-    expect(screen.getByRole("listitem")).toHaveTextContent("active just now");
+    // The session's own line, at the head of its issues.
+    const head = () => screen.getAllByRole("listitem")[0];
+    expect(head()).toHaveTextContent("active just now");
     act(() => useClock.setState({ now: now + 60 * 60_000 }));
-    expect(screen.getByRole("listitem")).toHaveTextContent("active 1 h ago");
+    expect(head()).toHaveTextContent("active 1 h ago");
   });
 });
 

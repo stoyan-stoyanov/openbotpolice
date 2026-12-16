@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS findings (
     key TEXT NOT NULL, category TEXT NOT NULL, severity TEXT NOT NULL, title TEXT NOT NULL,
     summary TEXT NOT NULL, evidence TEXT NOT NULL, request TEXT NOT NULL, model TEXT NOT NULL,
     status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, steered TEXT,
-    late INTEGER NOT NULL DEFAULT 0, checked TEXT
+    late INTEGER NOT NULL DEFAULT 0, checked TEXT, sent TEXT, sends INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS findings_session ON findings(session, status);
 CREATE INDEX IF NOT EXISTS findings_created ON findings(created_at);
@@ -60,6 +60,10 @@ ADDED_COLUMNS = (
     ("findings", "late", "INTEGER NOT NULL DEFAULT 0"),
     # The thing a check of the checklist was asked about, for a finding one made.
     ("findings", "checked", "TEXT"),
+    # When a prompt with the finding last went to its agent (a note of Steering's, Send, Fix all,
+    # or one Sensor sent by itself), and how many did.
+    ("findings", "sent", "TEXT"),
+    ("findings", "sends", "INTEGER NOT NULL DEFAULT 0"),
     # Cached input and reasoning, where the provider reports them.
     ("reviews", "cached_tokens", "INTEGER"),
     ("reviews", "reasoning_tokens", "INTEGER"),
@@ -365,7 +369,10 @@ class Store:
                 f"AND NOT (late = 1 AND category IN ({left_out})) ORDER BY created_at LIMIT ?",
                 (session, since, *severities, *not_late, max(0, min(per_note, per_turn - sent))),
             ).fetchall()
-            db.executemany("UPDATE findings SET steered = ? WHERE id = ?", [(now, row["id"]) for row in rows])
+            db.executemany(
+                "UPDATE findings SET steered = ?, sent = ?, sends = sends + 1 WHERE id = ?",
+                [(now, now, row["id"]) for row in rows],
+            )
         return [finding_row(row) for row in rows]
 
     def to_steer(
@@ -381,6 +388,66 @@ class Store:
                 f"AND NOT (late = 1 AND category IN ({left_out}))",
                 (session, since, *severities, *not_late),
             ).fetchone()[0]
+
+    # Sent to the agent ----------------------------------------------------------------------
+
+    def mark_sent(self, ids: Iterable[str]) -> None:
+        """A prompt with these findings is on its way to their agent."""
+        now = now_iso()
+        with self.db() as db:
+            db.executemany(
+                "UPDATE findings SET sent = ?, sends = sends + 1 WHERE id = ? AND status = 'open'",
+                [(now, id) for id in ids],
+            )
+
+    def unmark_sent(self, ids: Iterable[str]) -> None:
+        """That prompt never reached the agent: the findings are as they were before it."""
+        with self.db() as db:
+            db.executemany(
+                "UPDATE findings SET sent = NULL, sends = MAX(sends - 1, 0) WHERE id = ?",
+                [(id,) for id in ids],
+            )
+
+    def sends(self) -> int:
+        """How many prompts findings went out in, counted once for each finding: it changes
+        whenever one is sent, which the lists of findings don't show otherwise."""
+        with self.db() as db:
+            return db.execute("SELECT COALESCE(SUM(sends), 0) FROM findings").fetchone()[0]
+
+    def followable(self, since: str) -> list[str]:
+        """The sessions with an open finding made or sent since `since`."""
+        with self.db() as db:
+            rows = db.execute(
+                "SELECT DISTINCT session FROM findings WHERE status = 'open' AND (created_at >= ? OR sent >= ?)",
+                (since, since),
+            )
+            return [row["session"] for row in rows]
+
+    def to_follow(
+        self,
+        session: str,
+        since: str,
+        rested: str,
+        severities: tuple[str, ...],
+        not_late: tuple[str, ...],
+        sends: int,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """The session's open findings to send its agent now that it has stopped (`rested`: since
+        when), oldest first: those made since `since` that never went to it, but for a finding of a
+        category in `not_late` whose review began once the agent had stopped; and those sent since
+        `since`, before the agent last worked, and still open. None that went `sends` times."""
+        marks = ",".join("?" for _ in severities)
+        left_out = ",".join("?" for _ in not_late)
+        with self.db() as db:
+            rows = db.execute(
+                f"SELECT * FROM findings f WHERE {WATCHED.format('f')} AND session = ? AND status = 'open' "
+                f"AND severity IN ({marks}) AND sends < ? AND ("
+                f"(sent IS NULL AND created_at >= ? AND NOT (late = 1 AND category IN ({left_out}))) "
+                "OR (sent IS NOT NULL AND sent >= ? AND sent < ?)) ORDER BY created_at LIMIT ?",
+                (session, *severities, sends, since, *not_late, since, rested, limit),
+            ).fetchall()
+        return [finding_row(row) for row in rows]
 
     def counts(self) -> dict[str, int]:
         with self.db() as db:

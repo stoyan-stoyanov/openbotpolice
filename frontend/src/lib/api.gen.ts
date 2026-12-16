@@ -409,7 +409,8 @@ export interface paths {
     put?: never;
     /**
      * Send Session
-     * @description One prompt with every open issue's fix, as the user was shown it, into the session.
+     * @description One prompt with the fixes for a session's open issues, as the user was shown it, into the
+     *     session: for the issues the prompt was made from (`ids`), or every open one.
      */
     post: operations["send_session_api_sessions__session__send_post"];
     delete?: never;
@@ -512,6 +513,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/wake": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Wake
+     * @description The hooks that wait in open sessions, put back first where something took them out of an
+     *     agent's hooks file.
+     */
+    get: operations["get_wake_api_wake_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/health": {
     parameters: {
       query?: never;
@@ -538,8 +560,6 @@ export interface components {
      * @description An agent Sensor watches: how to name it, where it keeps sessions, and what it can do.
      */
     AgentInfo: {
-      /** Copies In Use */
-      copies_in_use: boolean;
       /** Folder */
       folder: string;
       /** Found */
@@ -701,6 +721,8 @@ export interface components {
       project: string;
       /** Request */
       request: string;
+      /** Sent */
+      sent: string | null;
       /** Session */
       session: string;
       /** Session Activity */
@@ -1033,7 +1055,9 @@ export interface components {
     };
     /**
      * Run
-     * @description A turn Sensor started in a session without a window, until an hour after it ends.
+     * @description A turn Sensor started in a session without a window, or a prompt waiting for an open
+     *     session's turn to end, until an hour after it ends. A prompt is `queued`, then `sent` (the
+     *     session took it) or `unsent` (it closed first).
      */
     Run: {
       /** Agent */
@@ -1050,7 +1074,7 @@ export interface components {
        * Status
        * @enum {string}
        */
-      status: "running" | "done" | "failed";
+      status: "running" | "done" | "failed" | "queued" | "sent" | "unsent";
     };
     /** SavedSecrets */
     SavedSecrets: {
@@ -1076,9 +1100,11 @@ export interface components {
     };
     /**
      * SendAllRequest
-     * @description Every open issue of a session in one prompt.
+     * @description A session's open issues in one prompt: the ones it was made from, or every one.
      */
     SendAllRequest: {
+      /** Ids */
+      ids?: string[];
       /** Prompt */
       prompt: string;
     };
@@ -1089,8 +1115,8 @@ export interface components {
     };
     /**
      * SendResult
-     * @description started: a turn began in the session; queued: the agent runs it next; copy: nothing sent,
-     *     the prompt is to be pasted; failed: why not. `handoff.Outcome`.
+     * @description started: a turn began in the session; queued: the agent runs it next, or as soon as the
+     *     session can take it; failed: why not. `handoff.Outcome`.
      */
     SendResult: {
       /** Detail */
@@ -1099,7 +1125,7 @@ export interface components {
        * Status
        * @enum {string}
        */
-      status: "started" | "queued" | "copy" | "failed";
+      status: "started" | "queued" | "failed";
     };
     /** Session */
     Session: {
@@ -1111,12 +1137,16 @@ export interface components {
       id: string;
       /** Last Activity */
       last_activity: string;
+      /** Listening */
+      listening: boolean;
       /** Open */
       open: number;
       /** Project */
       project: string;
       /** Repo */
       repo: string;
+      /** Rested */
+      rested: string | null;
       /** Reviewing */
       reviewing: boolean;
       /** Source */
@@ -1224,6 +1254,8 @@ export interface components {
       };
       /** Runs */
       runs: components["schemas"]["Run"][];
+      /** Sends */
+      sends: number;
       /** Sessions */
       sessions: components["schemas"]["Session"][];
       settings: components["schemas"]["Settings"];
@@ -1327,6 +1359,26 @@ export interface components {
       msg: string;
       /** Error Type */
       type: string;
+    };
+    /** WakeState */
+    WakeState: {
+      /** Tools */
+      tools: components["schemas"]["WakeTool"][];
+    };
+    /** WakeTool */
+    WakeTool: {
+      /** Error */
+      error: string;
+      /** File */
+      file: string;
+      /** Installed */
+      installed: boolean;
+      /** Listening */
+      listening: number;
+      /** Name */
+      name: string;
+      /** Tool */
+      tool: string;
     };
   };
   responses: never;
@@ -2411,6 +2463,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["GatewayModels"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_wake_api_wake_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WakeState"];
         };
       };
       /** @description Validation Error */

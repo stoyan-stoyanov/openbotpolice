@@ -13,7 +13,7 @@ from typing import Any
 
 from .review import COMMANDS_CAP, DIFF_CAP, REASONING_CAP, Evidence
 from .times import iso, stamp
-from .transcripts import Context, Event, with_added
+from .transcripts import Context, Event, with_added, with_sent
 from .tree import Changes
 
 # A turn's commands kept at most, while reviews fail or wait.
@@ -122,10 +122,14 @@ class Stream:
                 # A helper's next task starts with nothing done.
                 self.turn = replace(self.turn, task=event.text, said="", calls=[], work=False)
             else:
-                self.turn = Turn(request=event.text, task=self.turn.task, at=event.at)
+                # A prompt Sensor sent starts a turn that is still judged by what the user asked.
+                asked = with_sent(self.turn.request, event.text, event.sent) if event.sent else event.text
+                self.turn = Turn(request=asked, task=self.turn.task, at=event.at)
         elif event.kind == "added":
             if self.helper:
                 self.turn.task += f"\n{event.text}"
+            elif event.sent:
+                self.turn.request = with_sent(self.turn.request, event.text, event.sent)
             else:
                 self.turn.request = with_added(self.turn.request, event.text)
 
@@ -198,7 +202,7 @@ class Stream:
                 "turn_work": self.turn.work,
                 "turn_began": self.turn.at,
             },
-            "pending": [[e.kind, e.text, e.path, e.at, e.root] for e in self.pending],
+            "pending": [[e.kind, e.text, e.path, e.at, e.root, e.sent] for e in self.pending],
         }
 
     @classmethod

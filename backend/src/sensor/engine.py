@@ -26,6 +26,7 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,11 +37,13 @@ from langchain_core.runnables.config import set_config_context
 from langchain_core.runnables.utils import coro_with_context
 
 from . import checklist as checks
+from . import handoff
 from .agents import AGENTS, Agent, repository
 from .bugs import BugFinder
 from .files import Found, line_start, lines_backward, lines_before, read_lines, restat
-from .findings import code_gone, keep_finding, stays_open
+from .findings import code_gone, fixed_by, keep_finding
 from .folders import temporary
+from .handoff import Handoff
 from .model_spec import ModelSpec
 from .providers import describe_provider_error
 from .providers.gateway import ReviewModels
@@ -69,8 +72,10 @@ from .steer import Steerer
 from .store import Store
 from .stream import Stream, take_batch
 from .times import iso, now_iso, seconds, stamp
-from .transcripts import ADDED, REQUEST_CAP, WORK, Context, Event
+from .transcripts import REQUEST_CAP, WORK, Context, Event, first_asked, split_session_key
 from .tree import Changes, Tree, full
+from .wake import Waker
+from .wake import message as marked
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +101,9 @@ RESTART_GRACE_SECONDS = 300.0
 WORKING_SECONDS = 600.0
 # A session written to this recently may still be open somewhere.
 ACTIVE_SECONDS = 300.0
+# How long a session's agent has to have been quiet before it counts as at rest: a stop is
+# followed, within seconds, by the turn a hook sent it on to, or one Codex had queued.
+REST_SECONDS = 15.0
 # Events a stream holds at most while reviews fail or wait.
 MAX_PENDING = 4000
 # A batch whose review failed this many times in a row is let go.
@@ -142,11 +150,22 @@ def _said(error: Exception) -> str:
 
 
 class Engine:
-    def __init__(self, store: Store, models: ReviewModels, folders: dict[str, Path] | None = None):
+    def __init__(
+        self,
+        store: Store,
+        models: ReviewModels,
+        folders: dict[str, Path] | None = None,
+        handoff: Handoff | None = None,
+    ):
         """`models` builds the review model (`providers.gateway.ModelGateway`, or a stand-in);
-        `folders` points agents at other session folders (a test's)."""
+        `folders` points agents at other session folders (a test's); `handoff` starts an agent on
+        a prompt (`send`), and without one nothing is sent."""
         self.store = store
         self.models = models
+        self.handoff = handoff
+        # The findings in the prompt last sent to each session, and when, until it's known whether
+        # the prompt reached its agent.
+        self.sent: dict[str, tuple[set[str], str]] = {}
         self.agents: dict[str, Agent] = {id: agent((folders or {}).get(id)) for id, agent in AGENTS.items()}
         self.started = time.time()
         self._settings: dict[str, Any] | None = None
@@ -161,6 +180,8 @@ class Engine:
         # Experimental mid-turn bug finding + checklist (`bugs.py`) and Steering (`steer.py`).
         self.bugs = BugFinder(self)
         self.steerer = Steerer(self)
+        # The hooks waiting in open sessions for a prompt the user sends (`wake.py`).
+        self.waker = Waker(self)
         # Bumped by a reset: a review that began before it records nothing.
         self.epoch = 0
         self.news = Bell()
@@ -227,6 +248,9 @@ class Engine:
         while True:
             try:
                 await self.poll()
+                await self.waker.sweep()
+                self.settle_sent()
+                await self.steerer.follow()
                 if time.monotonic() - retired >= RETIRE_SECONDS:
                     retired = time.monotonic()
                     await asyncio.to_thread(self.retire_gone)
@@ -308,6 +332,7 @@ class Engine:
         removed = self.store.reset()
         self.errors.clear()
         self.steerer.reset()
+        self.waker.reset()
         self.bugs.reset()
         self.news.ring()
         self.changes.ring()
@@ -916,7 +941,8 @@ class Engine:
         settings: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Keeps the new findings in the model's `answer` and resolves the open ones it says the
-        latest changes fixed. Returns the findings added. `checked`: the thing a check of the
+        latest changes fixed, where it was shown such a change (`fixed_by`). Returns the findings
+        added. `checked`: the thing a check of the
         checklist was asked about, when the answer is one's."""
         active = settings if settings is not None else self.settings()
         keys = self.store.keys(stream.session)
@@ -935,7 +961,7 @@ class Engine:
                     "session": stream.session,
                     "source": stream.source,
                     "project": stream.ctx.cwd,
-                    "request": request.split(ADDED)[0][:2000],
+                    "request": first_asked(request)[:2000],
                     "model": f"{spec.provider}::{spec.model}",
                     "status": "open",
                     "late": int(late),
@@ -955,7 +981,7 @@ class Engine:
         fixed = {
             str(f["id"])
             for f in known
-            if f["status"] == "open" and f["id"] in said_fixed and not stays_open(f)
+            if f["status"] == "open" and f["id"] in said_fixed and fixed_by(f, evidence)
         }
         self.store.add_findings(added)
         self.store.resolve(fixed)
@@ -971,7 +997,7 @@ class Engine:
         if not stream.helper:
             # The request of the work under review, which may not be the latest: a review of an
             # earlier turn can come after the next one began (a retry, or one that waited).
-            asked = stream.turn.request.split(ADDED)[0][:REQUEST_CAP]
+            asked = first_asked(stream.turn.request)[:REQUEST_CAP]
             index = next((i for i in range(len(requests) - 1, -1, -1) if requests[i][1] == asked), None)
             index = len(requests) - 1 if index is None else index
             return stream.turn.request, [text for _, text in requests[:index]]
@@ -1014,6 +1040,141 @@ class Engine:
         """The session's own file, not a helper's."""
         return next((s for s in self.streams.values() if s.session == session and not s.helper), None)
 
+    async def refresh(self, session: str) -> None:
+        """Reads what the session's own file holds beyond the last pass, so whether its agent is
+        in a turn is known as of now and not as of a pass up to `SCAN_SECONDS` ago."""
+        stream = self.main_stream(session)
+        if stream is None:
+            return
+        try:
+            stat = await asyncio.to_thread(os.stat, stream.path)
+        except OSError:
+            return
+        if stat.st_size == stream.offset:
+            return
+        item = Found(stream.path, stream.source, stream.session, False, stat.st_size, stat.st_mtime)
+        async with self.polling:
+            changed = await self.read(item, self.settings())
+        if changed:
+            self.hot[item.path] = item
+            self.schedule(changed)
+            self.changes.ring()
+
+    def working(self, session: str) -> bool:
+        """Whether the session's agent is in a turn, as far as its file was read: a turn that
+        never ended stops counting after `WORKING_SECONDS` of quiet, as in `sessions`."""
+        row = self.store.session(session)
+        return bool(row and row["working"]) and self.quiet(session, row) < WORKING_SECONDS
+
+    def active(self, session: str) -> bool:
+        """Whether the session may be open right now (`in_use`)."""
+        return in_use(self.store.session(session))
+
+    def unsettled(self) -> set[str]:
+        """The sessions with work read and not yet reviewed, a review under way, or a prompt on
+        its way to the agent."""
+        busy = self.reviewing() | set(self.waker.queued) | self.steerer.waiting
+        busy |= {stream.session for stream in self.streams.values() if stream.pending}
+        if self.handoff:
+            busy |= self.handoff.runs.active()
+        return busy
+
+    def rested(
+        self, session: str, row: dict[str, Any] | None = None, unsettled: set[str] | None = None
+    ) -> str | None:
+        """Since when the session's agent has been at rest, with all it did reviewed and nothing
+        on its way to it: its last activity. None while any of that isn't so. A finding sent
+        before then and still open wasn't fixed."""
+        row = row or self.store.session(session)
+        last = seconds(str((row or {}).get("last_activity") or ""))
+        if row is None or last is None or not time.time() - last >= REST_SECONDS:
+            return None
+        if bool(row["working"]) and time.time() - last < WORKING_SECONDS:
+            return None
+        if self.steerer.sent_back(session) or session in (
+            self.unsettled() if unsettled is None else unsettled
+        ):
+            return None
+        return iso(last)
+
+    # Sending -------------------------------------------------------------------------------
+
+    async def send(
+        self, session: str, prompt: str, ids: Iterable[str] = (), folder: str = "", *, own: bool = False
+    ) -> handoff.Outcome:
+        """A prompt into a session, the one way any goes, with the findings it's about (`ids`)
+        marked as sent once it's on its way. Where the session is open and its agent's hook waits,
+        there (`wake.py`), at once or at the end of its turn; open with no hook waiting, it's kept
+        until one does or the session closes; closed, its agent runs it without a window
+        (`Agent.send`). `own`: Sensor sends it by itself (Steering), not the user."""
+        agent_id, session_id = split_session_key(session)
+        agent = self.agents.get(agent_id)
+        if agent is None or self.handoff is None:
+            return handoff.failed("Open Bot Police doesn't know this session's agent.")
+        began = now_iso()
+        # A session that's open, with Sensor's hook waiting in it, takes the prompt there.
+        outcome = await self.waker.send(agent, session, prompt, own=own)
+        if outcome is None and await self.waker.elsewhere(agent, session):
+            outcome = self.waker.hold(agent, session, prompt, own=own)
+        if outcome is None:
+            outcome = await self.resume(session, prompt, folder, own=own)
+        ids = set(ids)
+        if outcome["status"] != "failed" and ids:
+            self.store.mark_sent(ids)
+            self.sent[session] = (ids, began)
+        self.changes.ring()
+        return outcome
+
+    async def resume(
+        self, session: str, prompt: str, folder: str = "", *, own: bool = False
+    ) -> handoff.Outcome:
+        """The prompt as a turn the session's agent runs by its own way (`Agent.send`): without a
+        window, where the session itself works now (a worktree, say), or queued with the agent.
+        Marked as the waiting hook marks one, with who sent it: the agent reads whose words they
+        are, and the session's file says the turn was opened by Sensor, not by a request."""
+        agent_id, session_id = split_session_key(session)
+        agent = self.agents.get(agent_id)
+        if agent is None or self.handoff is None:
+            return handoff.failed("Open Bot Police doesn't know this session's agent.")
+        main = self.main_stream(session)
+        row = self.store.session(session)
+        if main and main.ctx.cwd and Path(main.ctx.cwd).is_dir():
+            folder = main.ctx.cwd
+        # Finding what runs the session may read the file: off the loop.
+        entrypoint = await asyncio.to_thread(self.entrypoint, main) if main else ""
+        return await self.handoff.send(
+            agent,
+            session_id,
+            folder or str((row or {}).get("project") or ""),
+            marked([prompt], own),
+            active=in_use(row),
+            entrypoint=entrypoint,
+            access=main.ctx.access if main else "",
+        )
+
+    def settle_sent(self) -> None:
+        """A prompt that turned out not to reach its agent (the run that carried it failed, the
+        session never took it) leaves its findings as they were: not sent."""
+        for session, (ids, began) in list(self.sent.items()):
+            run = self.handoff.runs.last(session) if self.handoff else None
+            states = [
+                record["status"]
+                for record in (run, self.waker.records.get(session))
+                if record and record["started_at"] >= began
+            ]
+            if any(status in ("failed", "unsent") for status in states):
+                self.store.unmark_sent(ids)
+                self.changes.ring()
+            elif any(status in ("running", "queued") for status in states) or session in self.waker.queued:
+                continue
+            del self.sent[session]
+
+    def quiet(self, session: str, row: dict[str, Any] | None = None) -> float:
+        """Seconds since the session's agent or its user last did anything there."""
+        row = row or self.store.session(session)
+        last = seconds(str((row or {}).get("last_activity") or ""))
+        return float("inf") if last is None else max(time.time() - last, 0.0)
+
     def entrypoint(self, stream: Stream) -> str:
         """What runs the session: its app, or a command. Kept once found, so it's looked for once."""
         found = self.agents[stream.source].entrypoint(stream.path, stream.ctx)
@@ -1030,18 +1191,21 @@ class Engine:
 
     def tasks(self) -> list[asyncio.Task]:
         """Everything running for the sessions, to stop with the app."""
-        return [*self.reviews.values(), *self.bugs.tasks()]
+        return [*self.reviews.values(), *self.bugs.tasks(), *self.waker.confirming]
 
     def sessions(self, hours: float = 24, limit: int = 200) -> list[dict[str, Any]]:
         since = iso(time.time() - hours * 3600)
         recent = iso(time.time() - WORKING_SECONDS)
         reviewing = self.reviewing()
+        unsettled = self.unsettled()
         return [
             {
                 **row,
                 "repo": repository(row["project"]) if row["project"] else "",
-                "working": bool(row["working"]) and row["last_activity"] >= recent,
+                "working": (working := bool(row["working"]) and row["last_activity"] >= recent),
                 "reviewing": row["id"] in reviewing,
+                "listening": self.waker.listening(row["id"], working),
+                "rested": self.rested(row["id"], row, unsettled),
                 "error": self.errors.get(row["id"]),
             }
             for row in self.store.sessions(since, limit)

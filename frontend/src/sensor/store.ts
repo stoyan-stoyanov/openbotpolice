@@ -96,7 +96,8 @@ export function useNow(): number {
   return useClock((clock) => clock.now);
 }
 
-/** Runs seen working, by session and start: each is reported once, when it ends. */
+/** Runs seen working, and prompts seen waiting for a turn to end, by session and start: each is
+ * reported once, when it ends. */
 const working = new Set<string>();
 
 /** Sessions a fix was sent to from here, and when: the run it started is reported even when it
@@ -108,13 +109,14 @@ export function expectRun(session: string, since = Date.now()) {
   sent.set(session, since);
 }
 
-/** Says how a fix Sensor started without a window ended: done, or why it stopped. Only runs seen
- * while they worked, or started by a send from here, are reported, so opening the window doesn't
- * repeat old news. */
+/** Says how a fix Sensor started without a window ended (done, or why it stopped), and what
+ * became of one that waited for an open session's turn to end: its agent has it, or the session
+ * closed first. Only those seen while under way, or started by a send from here, are reported, so
+ * opening the window doesn't repeat old news. */
 export function reportRuns(state: SensorState) {
   for (const run of state.runs) {
     const key = `${run.session}|${run.started_at}`;
-    if (run.status === "running") {
+    if (run.status === "running" || run.status === "queued") {
       working.add(key);
       continue;
     }
@@ -125,6 +127,8 @@ export function reportRuns(state: SensorState) {
     const session = state.sessions.find((item) => item.id === run.session);
     const name = session ? sessionLabel(session.title, session.project, session.branch).name : "the session";
     if (run.status === "done") notify.success(`${run.agent} finished the fix in ${name}.`);
+    else if (run.status === "sent") notify.success(`${run.agent} is working on the fix in ${name}.`);
+    else if (run.status === "unsent") notify.error(`Not sent to ${name}. ${run.detail}`);
     else notify.error(`${run.agent} stopped in ${name}: ${run.detail}`);
   }
 }

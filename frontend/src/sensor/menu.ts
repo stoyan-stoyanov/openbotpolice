@@ -8,7 +8,6 @@ export type Command =
   | "back"
   | "overview"
   | "send"
-  | "copy-prompt"
   | "copy-markdown"
   | "ignore"
   | "reopen"

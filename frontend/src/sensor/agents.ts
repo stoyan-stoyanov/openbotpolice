@@ -29,8 +29,3 @@ export function agentOrder(source: Source): number {
   const index = agents().findIndex((item) => item.id === source);
   return index === -1 ? agents().length : index;
 }
-
-/** Whether a session of this agent that's in use gets the prompt copied instead of sent. */
-export function copiesInUse(source: Source): boolean {
-  return Boolean(agent(source)?.copies_in_use);
-}

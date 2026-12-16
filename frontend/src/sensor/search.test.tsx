@@ -36,7 +36,7 @@ describe("search", () => {
     await app();
     act(() => useFilters.getState().set({ query: "invoice" }));
     await screen.findByRole("heading", { name: "Search" });
-    act(() => useNav.getState().openSession("claude:s1", "f1"));
+    act(() => useNav.getState().openIssue("f1", "claude:s1"));
     expect(screen.queryByRole("heading", { name: "Search", level: 1 })).toBeNull();
   });
 
@@ -49,7 +49,7 @@ describe("search", () => {
     expect(await screen.findByRole("heading", { name: "Search", level: 1 })).toBeInTheDocument();
   });
 
-  it("opens a result from before the week with its name and its project's sessions", async () => {
+  it("opens a session from before the week where it's listed: its project's page", async () => {
     const old = session("claude:old", {
       title: "Migrate the ledger",
       project: "/work/ledger",
@@ -63,10 +63,10 @@ describe("search", () => {
     await screen.findByRole("heading", { name: "Overview" });
     act(() => useFilters.getState().set({ query: "ledger" }));
     fireEvent.click(await screen.findByRole("button", { name: /Migrate the ledger/ }));
-    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Migrate the ledger");
-    act(() => useNav.getState().back());
+    // A session has no page of its own. Its project's shows it, though nothing of it is open.
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("ledger");
-    expect(screen.getByText(/1 session without open issues/)).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Migrate the ledger" })).toHaveTextContent("No issues");
+    expect(screen.getByRole("button", { name: "Hide 1 session without open issues" })).toBeInTheDocument();
   });
 
   it("opens the first result of what's typed on Return, before the results catch up", async () => {

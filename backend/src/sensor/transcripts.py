@@ -33,6 +33,16 @@ RESULT_HEAD = 500
 FILE_DIFF_CAP = 20_000
 # How a request shows what the user added while the agent worked on it.
 ADDED = "\n\nAdded by the user while the agent worked:"
+# A prompt Sensor sent the agent after the request (Send, Fix all, Steering by itself) adds to what
+# the user asked and never stands in for it: taken for the request, its "no tests or checks beyond
+# what the fix needs" was held against the agent when it went back to the user's task. Who sent it
+# is said, as an agent that gives a reason for not doing what Sensor sent by itself hasn't refused
+# the user.
+SENT = "\n\nThen sent to the agent from Open Bot Police"
+SENT_BY = {"user": " by the user", "own": " by itself, as the user set it to, and not in the user's words"}
+SENT_NOTE = ". The request above still stands, and what this says about the fix limits only that fix:"
+# How much of such a prompt a request keeps.
+SENT_CAP = 4000
 
 Kind = Literal["request", "added", "call", "result", "diff", "said", "reasoning", "end"]
 
@@ -50,6 +60,9 @@ class Event:
     # A diff's folder when it was made, which its path is relative to: the session may move on.
     # A shell command's folder, which the files it names are relative to; no other call has one.
     root: str = ""
+    # Who sent a `request` or `added` that is a prompt of Sensor's: "user" (Send, Fix all) or "own"
+    # (Steering by itself). Empty for a message of the user's own.
+    sent: str = ""
 
 
 @dataclass
@@ -123,7 +136,21 @@ def split_session_key(key: str) -> tuple[str, str]:
 
 def with_added(request: str, text: str) -> str:
     """A request with a message the user added while the agent worked on it."""
-    return request + ("" if ADDED in request else ADDED) + f"\n- {text}"
+    asked, mark, sent = request.partition(SENT)
+    return asked + ("" if ADDED in asked else ADDED) + f"\n- {text}" + mark + sent
+
+
+def with_sent(request: str, text: str, by: str) -> str:
+    """A request with the prompt Sensor sent the agent after it, the latest one only: what the
+    user asked stays what the work is judged by."""
+    sent = f"{SENT}{SENT_BY.get(by, SENT_BY['user'])}{SENT_NOTE}\n{text[:SENT_CAP]}"
+    return request.partition(SENT)[0][: TURN_REQUEST_CAP - len(sent)] + sent
+
+
+def first_asked(request: str) -> str:
+    """A request as the user made it: without what they added while the agent worked, and
+    without what Sensor sent since."""
+    return request.partition(SENT)[0].split(ADDED)[0]
 
 
 def as_dict(value: Any) -> dict[str, Any]:
@@ -198,17 +225,23 @@ def file_diff(path: str, before: str | None, after: str | None, cap: int = FILE_
     return capped_diff("\n".join(lines), cap)
 
 
-def open_turn(ctx: Context, text: str, at: str) -> Event:
-    """A user message starts a turn, or adds to the one the agent is working on."""
+def open_turn(ctx: Context, text: str, at: str, sent: str = "") -> Event:
+    """A user message starts a turn, or adds to the one the agent is working on. `sent`: it is a
+    prompt Sensor sent ("user" or "own", as in `Event.sent`), which starts a turn like any other
+    and adds to the user's request: it isn't one of the session's requests, nor its name."""
     kind = "added" if ctx.turn_open else "request"
     if kind == "request":
         ctx.turn_at = at
-        ctx.requests = [*ctx.requests, [at, text[:REQUEST_CAP]]][-KEPT_REQUESTS:]
+        if not sent:
+            ctx.requests = [*ctx.requests, [at, text[:REQUEST_CAP]]][-KEPT_REQUESTS:]
     ctx.turn_open = True
     ctx.opened = [text] if kind == "request" else [*ctx.opened, text][-KEPT_OPENED:]
-    name_from(ctx, text)
-    ctx.request = (with_added(ctx.request, text) if kind == "added" else text)[:TURN_REQUEST_CAP]
-    return Event(kind, text, at=at)
+    if sent:
+        ctx.request = with_sent(ctx.request, text, sent)
+    else:
+        name_from(ctx, text)
+        ctx.request = (with_added(ctx.request, text) if kind == "added" else text)[:TURN_REQUEST_CAP]
+    return Event(kind, text, at=at, sent=sent)
 
 
 def name_from(ctx: Context, text: str) -> None:

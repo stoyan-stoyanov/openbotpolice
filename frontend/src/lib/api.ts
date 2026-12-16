@@ -28,6 +28,7 @@ export const api = {
   steer: () => request<Schemas["SteerState"]>("/api/steer"),
   setSteer: (tool: string, enabled: boolean) =>
     request<Schemas["SteerState"]>("/api/steer", json("PUT", { tool, enabled })),
+  wake: () => request<Schemas["WakeState"]>("/api/wake"),
   settings: () => request<Settings>("/api/settings"),
   saveSettings: (settings: Settings) => request<Settings>("/api/settings", json("PUT", settings)),
   projects: () => request<Project[]>("/api/projects"),
@@ -48,10 +49,10 @@ export const api = {
   reopen: (id: string) => request<Finding>(`/api/findings/${encodeURIComponent(id)}/reopen`, json("POST")),
   send: (id: string, prompt: string) =>
     request<Schemas["SendResult"]>(`/api/findings/${encodeURIComponent(id)}/send`, json("POST", { prompt })),
-  sendAll: (session: string, prompt: string) =>
+  sendAll: (session: string, prompt: string, ids: string[]) =>
     request<Schemas["SendResult"]>(
       `/api/sessions/${encodeURIComponent(session)}/send`,
-      json("POST", { prompt }),
+      json("POST", { prompt, ids }),
     ),
   notificationSettings: () => request<Schemas["NotificationSettings"]>("/api/notifications/settings"),
   saveNotificationSettings: (settings: Schemas["NotificationSettings"]) =>

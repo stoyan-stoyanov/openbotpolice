@@ -140,6 +140,28 @@ async def test_work_is_reviewed_while_the_agent_works(world, monkeypatch):
     assert "pytest -q tests/test_importer.py" in final
 
 
+async def test_a_review_shown_no_change_to_a_file_doesnt_close_its_issue(world, monkeypatch):
+    """The turn's end reads the agent's last message and no diff. A model that then lists the
+    finding made a moment ago as fixed isn't taken at its word: the code is still in the file."""
+    monkeypatch.setattr(engine_module, "QUIET_SECONDS", 0.05)
+    w = world([{"findings": [MISALIGNED_FINDING]}])
+    path = w.claude_file()
+    turn = claude_turn(w.project, "Skip bad rows")
+    w.write(path, turn[:7])
+    await w.settle()
+    await asyncio.sleep(0.1)
+    await w.settle()
+    [finding] = w.store.findings()
+    assert finding["evidence"]["source"] == "diff"
+
+    w.model.replies = [{"findings": [], "fixed": [finding["id"]]}]
+    w.write(path, turn[7:])
+    await w.settle()
+    assert "No file changes since the last review." in w.model.seen[1]
+    assert f"- {finding['id']}: Every parse error" in w.model.seen[1]
+    assert w.store.finding(finding["id"])["status"] == "open"
+
+
 async def test_a_turns_first_review_comes_sooner_than_its_later_ones(world, monkeypatch):
     """An agent that never pauses is first reviewed after `FIRST_WAIT_SECONDS`, so a short turn
     hears of a bug before it's over; after that, every `MAX_WAIT_SECONDS`."""

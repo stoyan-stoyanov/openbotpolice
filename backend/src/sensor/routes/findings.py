@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import handoff
 from .. import schemas as api
-from ..engine import in_use
 from ..services import Services
-from ..transcripts import split_session_key
 from .common import ServicesDep, authorize
 
 router = APIRouter(dependencies=[Depends(authorize)])
@@ -66,41 +62,26 @@ def reopen(finding_id: str, services: ServicesDep) -> dict[str, Any]:
     return _set_status(services, finding_id, "open")
 
 
-async def _send(services: Services, session: str, folder: str, prompt: str) -> handoff.Outcome:
-    """The prompt, into the session, run where the session itself works now (a worktree, say)."""
-    engine = services.engine
-    agent_id, session_id = split_session_key(session)
-    agent = engine.agents.get(agent_id)
-    if agent is None:
-        return handoff.failed("Open Bot Police doesn't know this session's agent.")
-    main = engine.main_stream(session)
-    if main and main.ctx.cwd and Path(main.ctx.cwd).is_dir():
-        folder = main.ctx.cwd
-    # Finding what runs the session may read the file: off the loop.
-    entrypoint = await asyncio.to_thread(engine.entrypoint, main) if main else ""
-    return await services.handoff.send(
-        agent,
-        session_id,
-        folder,
-        prompt,
-        active=in_use(services.store.session(session)),
-        entrypoint=entrypoint,
-    )
-
-
 @router.post("/api/findings/{finding_id}/send", response_model=api.SendResult)
 async def send_finding(finding_id: str, payload: api.SendRequest, services: ServicesDep) -> handoff.Outcome:
     """The fix prompt the user was shown, into the session the finding came from."""
     finding = _finding(services, finding_id)
-    return await _send(services, finding["session"], finding["project"], payload.prompt)
+    if finding["status"] != "open":
+        raise HTTPException(409, "This issue isn't open.")
+    return await services.engine.send(finding["session"], payload.prompt, [finding_id], finding["project"])
 
 
 @router.post("/api/sessions/{session}/send", response_model=api.SendResult)
 async def send_session(session: str, payload: api.SendAllRequest, services: ServicesDep) -> handoff.Outcome:
-    """One prompt with every open issue's fix, as the user was shown it, into the session."""
+    """One prompt with the fixes for a session's open issues, as the user was shown it, into the
+    session: for the issues the prompt was made from (`ids`), or every open one."""
     known = services.store.session(session)
     if not known:
         raise HTTPException(404, "Session not found")
-    if not services.store.findings(status="open", session=session):
+    open_ids = {
+        finding["id"] for finding in services.store.findings(status="open", session=session, brief=True)
+    }
+    if not open_ids:
         raise HTTPException(409, "This session has no open issues.")
-    return await _send(services, session, known["project"], payload.prompt)
+    ids = open_ids & set(payload.ids) if payload.ids else open_ids
+    return await services.engine.send(session, payload.prompt, ids, known["project"])

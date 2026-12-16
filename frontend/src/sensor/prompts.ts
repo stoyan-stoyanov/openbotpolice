@@ -40,9 +40,9 @@ export function findingMarkdown(finding: Finding): string {
   ].join("\n\n");
 }
 
-/** The prompt that asks the agent to fix the finding: sent into its session, or copied to paste there.
- * It asks the agent to check the finding first and keep the fix small: told only to fix it, an agent
- * does what a wrong finding says too, and rechecks everything after. */
+/** The prompt that asks the agent to fix the finding, sent into its session. It asks the agent to
+ * check the finding first and keep the fix small: told only to fix it, an agent does what a wrong
+ * finding says too, and rechecks everything after. */
 export function fixPrompt(finding: Finding): string {
   return [
     `Open Bot Police flagged: ${finding.title} in \`${findingWhere(finding)}\`. ${finding.summary}`,

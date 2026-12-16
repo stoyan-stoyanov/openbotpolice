@@ -23,13 +23,20 @@ class Agent:
     tag: ClassVar[str]
     # Text a line holds when it can open or end a turn: reading backwards skips the rest unparsed.
     turn_marks: ClassVar[tuple[str, ...]] = ()
-    # Whether a session in use gets the prompt copied instead of sent.
-    copies_in_use: ClassVar[bool] = False
     # The hook events Sensor answers for it, when the agent's hooks call Sensor.
     hook_events: ClassVar[tuple[str, ...]] = ()
     # Before per-agent switches, only agents marked here were covered by the old setting.
     legacy_steering: ClassVar[bool] = False
     hook_approval: ClassVar[str] = ""
+    # Send into a session that's open (`wake.py`): the hook events a waiting hook is added for,
+    # what its entry holds besides its command, and the variable of the hook's environment that
+    # says what runs the session, with its values where a person has the session open in a window
+    # of the agent's own. Anywhere else the hook waits only where a tool that runs the agent keeps
+    # the session open: the agent's command line then holds one spelling of each group here.
+    wake_events: ClassVar[tuple[str, ...]] = ()
+    wake_entry: ClassVar[dict[str, Any]] = {}
+    wake_hosts: ClassVar[tuple[str, tuple[str, ...]]] = ("", ())
+    wake_kept: ClassVar[tuple[tuple[str, ...], ...]] = ()
 
     def __init__(self, root: Path | None = None):
         # The folder its sessions are read from: `home()`, unless a test gives another. Only the
@@ -44,7 +51,6 @@ class Agent:
             "tag": self.tag,
             "folder": str(self.root),
             "found": self.root.is_dir(),
-            "copies_in_use": self.copies_in_use,
             "steerable": self.hooks_file() is not None,
         }
 
@@ -132,11 +138,22 @@ class Agent:
 
     def send(self, send: handoff.Send) -> handoff.Outcome:
         """The prompt, into the session. Runs in a worker thread and may wait on processes."""
-        return handoff.copy(f"Sensor can't send to {self.name} yet, so the prompt was copied.")
+        return handoff.failed(f"Open Bot Police can't send to {self.name} yet.")
+
+    def held(self, session_id: str) -> bool | None:
+        """Whether a program has the session open now, as the agent's own records say; None when
+        they don't say. Runs in a worker thread."""
+        return None
 
     def hooks_file(self) -> Path | None:
         """Where Steering adds Sensor's JSON hooks, or None when unsupported."""
         return None
+
+    @classmethod
+    def wakes(cls, event: str, host: str) -> bool:
+        """Whether a waiting hook that `event` started, in a session `host` runs, starts a turn
+        there when it ends with a prompt."""
+        return False
 
     @classmethod
     def hook_answer(cls, event: str, text: str) -> dict[str, Any]:

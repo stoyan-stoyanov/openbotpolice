@@ -14,7 +14,6 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
     ("back", "Back", Some("CmdOrCtrl+[")),
     ("overview", "Overview", Some("Shift+CmdOrCtrl+H")),
     ("send", "Send Fix to Agent", Some("CmdOrCtrl+Enter")),
-    ("copy-prompt", "Copy Fix Prompt", Some("Alt+CmdOrCtrl+C")),
     ("copy-markdown", "Copy as Markdown", None),
     ("ignore", "Ignore", Some("CmdOrCtrl+Backspace")),
     ("reopen", "Reopen", None),
@@ -91,7 +90,6 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         true,
         &[
             item("send"),
-            item("copy-prompt"),
             item("copy-markdown"),
             &separator()?,
             item("ignore"),

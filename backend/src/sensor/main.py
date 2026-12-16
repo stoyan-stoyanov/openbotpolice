@@ -47,10 +47,11 @@ def create_app(
     models: Any = None,
     watch: bool = True,
     port: int | None = None,
+    install: bool = True,
 ) -> FastAPI:
     """The API over one data folder. `token` None leaves it open, for development and tests;
     `watch` False doesn't read sessions (the schema's generation). See `Services` for the rest."""
-    services = Services(data_dir, folders=folders, models=models, port=port)
+    services = Services(data_dir, folders=folders, models=models, port=port, install=install)
     engine = services.engine
 
     @asynccontextmanager
@@ -62,6 +63,7 @@ def create_app(
             yield
         finally:
             engine.news.close()
+            engine.waker.bell.close()
             reviews = engine.tasks()
             for task in [*tasks, *reviews]:
                 task.cancel()

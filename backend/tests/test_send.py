@@ -20,6 +20,7 @@ from sensor.agents import AGENTS, claude, codex
 PROMPT = "Sensor flagged: The check was loosened to pass in `tests/test_eval.py:2`."
 CLAUDE_ID = "1b2c3d4e-0000-4000-8000-000000000001"
 CODEX_ID = "01a22a3c-0173-7fe3-bf69-d59f62d4cc65"
+SANDBOXED = 'sandbox_mode="workspace-write"'
 
 
 def fake(path, name, seen, body=""):
@@ -43,7 +44,6 @@ def tools(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     monkeypatch.setattr(claude, "VERSIONS", tmp_path / "versions")
     monkeypatch.setattr(claude, "APP_CLIS", tmp_path / "claude-app-clis")
-    monkeypatch.setattr(claude, "APP_SESSIONS", tmp_path / "claude-app-sessions")
     opened: list[str] = []
     monkeypatch.setattr(handoff, "open_link", lambda url, background=False: opened.append(url) or True)
     folder = tmp_path / "work"
@@ -55,7 +55,7 @@ def tools(tmp_path, monkeypatch):
     return folder, ran, opened
 
 
-def send(source, session, folder, *, active=False, entrypoint="cli", runs=None, tmp):
+def send(source, session, folder, *, active=False, entrypoint="cli", runs=None, access="", tmp):
     return handoff.send(
         AGENTS[source](),
         session,
@@ -65,6 +65,7 @@ def send(source, session, folder, *, active=False, entrypoint="cli", runs=None, 
         entrypoint=entrypoint,
         logs=tmp / "runs",
         runs=runs or handoff.Runs(),
+        access=access,
     )
 
 
@@ -77,6 +78,39 @@ def test_a_session_that_isnt_open_gets_a_new_turn_in_its_own_folder(tools, tmp_p
     send("codex", CODEX_ID, folder, entrypoint="codex_exec", tmp=tmp_path)
     # The prompt goes in on stdin, out of the process list.
     assert ran()[1:] == ["codex", "exec", "resume", CODEX_ID, "-", PROMPT]
+
+
+@pytest.mark.parametrize(
+    "mode,asked",
+    [
+        ("default", []),
+        ("acceptEdits", ["--permission-mode", "acceptEdits"]),
+        # With nobody there to watch, no more than its edits applying.
+        ("bypassPermissions", ["--permission-mode", "acceptEdits"]),
+        ("auto", ["--permission-mode", "acceptEdits"]),
+        ("plan", ["--permission-mode", "plan"]),
+    ],
+)
+def test_a_claude_turn_without_a_window_keeps_the_sessions_own_access(tools, tmp_path, mode, asked):
+    # Without it the run is in the default mode whatever the session's was: every edit is
+    # declined, and the run still ends well.
+    folder, ran, _ = tools
+    send("claude", CLAUDE_ID, folder, access=claude.ACCESS[mode], tmp=tmp_path)
+    assert ran()[1:-1] == ["claude", "--resume", CLAUDE_ID, "-p", *asked]
+
+
+@pytest.mark.parametrize(
+    "access,asked",
+    [
+        ("Sandbox: read-only. Approvals: on-request.", []),
+        ("Sandbox: workspace-write with network access. Approvals: never.", ["-c", SANDBOXED]),
+        ("Sandbox: danger-full-access. Approvals: never.", ["-c", SANDBOXED]),
+    ],
+)
+def test_a_codex_turn_without_a_window_keeps_the_threads_own_sandbox(tools, tmp_path, access, asked):
+    folder, ran, _ = tools
+    send("codex", CODEX_ID, folder, entrypoint="codex_exec", access=access, tmp=tmp_path)
+    assert ran()[1:-1] == ["codex", "exec", "resume", *asked, CODEX_ID, "-"]
 
 
 def test_the_newest_claude_code_runs_the_turn(tools, tmp_path, monkeypatch):
@@ -92,12 +126,33 @@ def test_the_newest_claude_code_runs_the_turn(tools, tmp_path, monkeypatch):
     assert ran()[1] == "app"
 
 
-def test_an_open_session_is_never_resumed_by_a_second_process(tools, tmp_path):
+def test_claude_codes_own_records_say_which_sessions_are_open(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    # A Claude Code that keeps no records: it can't be told.
+    assert claude.open_now(CLAUDE_ID) is None
+    records = tmp_path / "claude" / "sessions"
+    records.mkdir(parents=True)
+    assert claude.open_now(CLAUDE_ID) is False
+    began = " ".join(os.popen(f"ps -o lstart= -p {os.getpid()}").read().split())
+    here = {"pid": os.getpid(), "sessionId": CLAUDE_ID, "procStart": began, "status": "idle"}
+    (records / f"{os.getpid()}.json").write_text(json.dumps(here))
+    (records / "not-a-record.json").write_text("{")
+    assert claude.open_now(CLAUDE_ID) is True
+    # Another session isn't, and neither is this one once its process is another that got the
+    # number since, or is gone.
+    assert claude.open_now("9f9f9f9f-0000-4000-8000-000000000009") is False
+    (records / f"{os.getpid()}.json").write_text(
+        json.dumps({**here, "procStart": "Mon Jan  1 00:00:00 2001"})
+    )
+    assert claude.open_now(CLAUDE_ID) is False
+    (records / f"{os.getpid()}.json").write_text(json.dumps({**here, "pid": 2**22 + 12345}))
+    assert claude.open_now(CLAUDE_ID) is False
+    assert AGENTS["claude"]().held(CLAUDE_ID) is False and AGENTS["codex"]().held(CODEX_ID) is None
+
+
+def test_an_open_codex_session_is_never_resumed_by_a_second_process(tools, tmp_path):
     folder, ran, _ = tools
-    # Claude Code: copied for the user to paste, nothing run.
-    result = send("claude", CLAUDE_ID, folder, active=True, tmp=tmp_path)
-    assert result["status"] == "copy" and ran() == []
-    # Codex: queued for the open session to send.
+    # Queued for the open session to send.
     result = send("codex", CODEX_ID, folder, active=True, entrypoint="codex_cli_rs", tmp=tmp_path)
     assert result["status"] == "queued"
     assert ran()[1:] == ["codex", "queue", f"--thread={CODEX_ID}", f"--message={PROMPT}"]
@@ -127,16 +182,29 @@ def test_a_thread_from_the_codex_app_goes_back_to_the_app(tools, tmp_path, monke
     assert opened == [f"codex://threads/wake/{CODEX_ID}", f"codex://threads/{CODEX_ID}"]
 
 
-def test_a_session_in_the_claude_app_opens_there_with_the_prompt_to_paste(tools, tmp_path, monkeypatch):
+def test_a_closed_session_of_the_claude_app_gets_a_new_turn_like_any_other(tools, tmp_path, monkeypatch):
     folder, ran, opened = tools
     monkeypatch.setattr(claude.sys, "platform", "darwin")
-    record = claude.APP_SESSIONS / "account" / "org" / "local_5e55-1a2b.json"
-    record.parent.mkdir(parents=True)
-    record.write_text(json.dumps({"sessionId": "local_5e55-1a2b", "cliSessionId": CLAUDE_ID}))
     result = send("claude", CLAUDE_ID, folder, entrypoint="claude-desktop", tmp=tmp_path)
-    # Nothing runs beside the app, which wouldn't show that turn: the session opens instead.
-    assert result["status"] == "copy" and ran() == []
-    assert opened == ["claude://code/continue?session=local_5e55-1a2b&source=sensor"]
+    assert result["status"] == "started" and opened == []
+    assert ran()[1:4] == ["claude", "--resume", CLAUDE_ID]
+
+
+def test_with_nobody_to_send_to_it_says_so_and_nothing_is_copied(tools, tmp_path, monkeypatch):
+    folder, ran, _ = tools
+    for source, session in (("claude", CLAUDE_ID), ("codex", CODEX_ID)):
+        result = send(source, session, tmp_path / "gone", tmp=tmp_path)
+        assert result == {"status": "failed", "detail": "Session missing: its folder is gone."}
+    # Neither agent's command is anywhere (never the real ones: the search is the test's own).
+    monkeypatch.setattr(handoff, "executable", lambda name: None)
+    monkeypatch.setattr(claude.sys, "platform", "linux")
+    for source, session, name in (("claude", CLAUDE_ID, "Claude Code"), ("codex", CODEX_ID, "Codex")):
+        result = send(source, session, folder, tmp=tmp_path)
+        assert result == {
+            "status": "failed",
+            "detail": f"{name} isn't installed here, so there's nothing to send to.",
+        }
+    assert ran() == []
 
 
 def test_how_a_run_ends_is_kept_with_why_it_stopped(tools, tmp_path, monkeypatch):
@@ -181,7 +249,7 @@ def test_what_a_run_printed_is_removed_after_a_week(tmp_path):
     assert not old.exists() and new.exists()
 
 
-def test_a_second_send_while_sensors_run_goes_on_copies_instead(tools, tmp_path, monkeypatch):
+def test_a_second_send_while_sensors_run_goes_on_starts_nothing(tools, tmp_path, monkeypatch):
     folder, _, _ = tools
     monkeypatch.setattr(handoff, "EARLY_FAILURE_SECONDS", 0.3)
     starts = tmp_path / "starts"
@@ -190,7 +258,7 @@ def test_a_second_send_while_sensors_run_goes_on_copies_instead(tools, tmp_path,
     first = send("claude", CLAUDE_ID, folder, runs=runs, tmp=tmp_path)
     second = send("claude", CLAUDE_ID, folder, runs=runs, tmp=tmp_path)
     assert first["status"] == "started"
-    assert second["status"] == "copy"
+    assert second["status"] == "failed" and "still working" in second["detail"]
     assert len(starts.read_text().split()) == 1
     time.sleep(2.2)
 
@@ -244,24 +312,6 @@ def test_a_node_version_in_the_install_path_isnt_claude_codes(tmp_path, monkeypa
     fake(native, "claude", tmp_path / "seen")
     assert claude.version(str(bin_dir / "claude")) == (1, 0, 30)
     assert claude.command() == str(native)
-
-
-def test_the_claude_app_record_running_the_session_now_wins(tools):
-    org = claude.APP_SESSIONS / "account" / "org"
-    org.mkdir(parents=True)
-    records = {
-        # Another session whose last answer came from this one, a fork say.
-        "local_aaaa": {
-            "cliSessionId": "9f9f9f9f-0000-4000-8000-000000000009",
-            "lastAssistantCliSessionId": CLAUDE_ID,
-        },
-        "local_bbbb": {"cliSessionId": CLAUDE_ID, "isArchived": True, "lastActivityAt": 3},
-        "local_cccc": {"cliSessionId": CLAUDE_ID, "lastActivityAt": 1},
-        "local_dddd": {"cliSessionId": CLAUDE_ID, "lastActivityAt": 2},
-    }
-    for name, record in records.items():
-        (org / f"{name}.json").write_text(json.dumps({"sessionId": name, **record}))
-    assert claude.app_session(CLAUDE_ID) == "local_dddd"
 
 
 def test_a_queue_that_cant_start_says_why(tools, tmp_path):

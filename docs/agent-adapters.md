@@ -10,7 +10,7 @@ Sensor's review doesn't care which agent wrote a session. Each transcript become
 
 | Event | What it is |
 |---|---|
-| `request` | The user's message that opens a turn |
+| `request` | The message that opens a turn: the user's, or a prompt Open Bot Police sent (Send, Fix all, Steering by itself), which the event says (`sent`: "user" or "own"). Such a prompt adds to the user's request and isn't one itself: an adapter tells it by the line `wake.message` puts first (`wake.sender`) and passes who sent it to `open_turn` |
 | `added` | A message the user sent while the agent worked |
 | `call` | A command or tool call, with its arguments. A shell command also says the folder it ran in (`call_event(..., shell=folder)`): the files it names are looked at for changes it made, which no edit call records |
 | `result` | What the call returned, marked when it failed. A long one keeps its start and its end (`capped_result`) |
@@ -37,11 +37,12 @@ Each agent is a class in `backend/src/sensor/agents/<id>.py`, listed in `agents/
 | `title(ctx)` | A name the agent keeps outside the session | | The session index |
 | `entrypoint(path, ctx)` | What runs the session: its app or a command | From each line | From the first line, read again if missing |
 | `repository_of(folder)`, `worktree(folder)` | The repository of one of its worktree folders that's gone; a worktree's repository and name, for display | `<repo>/.claude/worktrees/<name>` | The other worktrees of that name; no display name |
-| `send(send)` | How a prompt gets into a session, given a `handoff.Send` | The Claude app's link, or `claude --resume <id> -p` | `codex queue` and the app's wake link, or `codex exec resume` |
-| `copies_in_use` | Whether a session in use gets the prompt copied instead | Yes | No: Codex queues it |
+| `send(send)` | How a prompt gets into a session that isn't open, given a `handoff.Send` | `claude --resume <id> -p` | `codex queue` and the app's wake link, or `codex exec resume` |
+| `held(session_id)` | Whether a program has the session open now, by the agent's own records | Its records of its running processes | Not told here: `send` reads the thread's lock itself |
 | `hooks_file()`, `hook_events`, `hook_answer()` | Where Steering adds Sensor's hooks, which hook events Sensor answers, and how | `settings.json`; `PostToolUse` and `Stop` | `hooks.json` with the same events, subject to Codex approval |
+| `wake_events`, `wake_entry`, `wake_hosts`, `wake_kept`, `wakes()` | The hook that waits in an open session for a prompt: the events that start it, what its entry adds, where a person has a session open, how a tool that keeps one open shows on the command line, and whether the hook can start a turn there | `SessionStart` and `Stop`, with `asyncRewake`; the terminal UI, the Claude app, and a tool that feeds it messages and takes its permission prompts | None: Codex queues a prompt itself |
 
-Anything an adapter leaves out has a plain default: no title, no helpers, nothing to send (the prompt is copied), no steering.
+Anything an adapter leaves out has a plain default: no title, no helpers, nothing to send (a send fails, saying so), no steering, no waiting hook.
 
 `transcripts.py` has what parsing needs, so every agent's events read alike to the model: `open_turn` and `end_turn` for a turn's start and end, `call_event` and `result_event` for the `[call id] …` and `[result id] …` lines, `file_diff` and `capped_diff` for changes, and the caps on how much of each is kept.
 
@@ -59,15 +60,19 @@ This is built with the first database agent rather than before, so its shape com
 
 ### Sending and steering
 
-`send` gets a `handoff.Send` (the session's id and folder, the prompt, whether the session is in use, and what runs it) and returns one of four outcomes, the same for every agent: `handoff.started`, `queued`, `copy` or `failed`. `Send.start(args)` runs the prompt as a new turn without a window, with the user's own settings and the prompt on stdin. The shared part is in `handoff.py`: one send per session at a time, runs Sensor started and how they ended, logs, and an environment without Sensor's token.
+`send` gets a `handoff.Send` (the session's id and folder, the prompt, whether the session is in use, and what runs it) and returns one of three outcomes, the same for every agent: `handoff.started`, `queued` or `failed`, which says why (the session's folder is gone, the agent isn't installed). Nothing is copied for the user to paste. `Send.start(args)` runs the prompt as a new turn without a window, with the user's own settings and the prompt on stdin. The shared part is in `handoff.py`: one send per session at a time, runs Sensor started and how they ended, logs, and an environment without Sensor's token.
 
-Steering is off by default and configured separately for each agent. The adapter’s `hooks_file()` locates the file to preview and update. Disabling Steering removes only the entries for this app. On upgrade, the old switch applies only to Claude Code.
+A session that's open takes a prompt where it's open when the agent has a waiting hook (`wake.py`), which Sensor adds to the agent's hooks file by itself for as long as the agent is watched (`wake.sync`). Claude Code runs a hook with `asyncRewake` in the background and, when it ends with code 2, gives the agent what it printed as a turn of its own. Sensor's hook starts with the session and at each stop, and asks the engine again and again whether the user sent that session a prompt. The engine hands one over only while the agent is at rest: given in the middle of a turn it was read as a note beside the task and left undone, so a prompt sent while the agent works waits for its stop (`queued`). The hook stands down at once in a run given its one prompt, which would hold its answer back for it, waits where a tool keeps the session open for a person (`wake_kept`), and ends with its session. In the Claude app a hook from the session's start can't start a turn (the app holds a wake until the first message sent in it), so only one started at a stop is counted on (`ClaudeCode.wakes`). `Engine.send` tries `Waker.send` first, which answers nothing when the session has no hook waiting. Then, if the agent's records say the session is open all the same (`held`), the prompt is kept for it (`Waker.hold`): the hook its agent starts at its next stop takes it, or the agent's `send` runs it once the session has closed. Only a closed session goes to the agent's `send` at once.
+
+A turn run without a window gets the session's own access and no more (`Send.access`): Claude Code's permission mode (`claude.resume_mode`), Codex's sandbox (`codex.resume_sandbox`). Without it such a run can't edit, and still ends well.
+
+Steering is off by default and configured separately for each agent. The adapter’s `hooks_file()` locates the file to update. Disabling Steering removes only the entries for this app. On upgrade, the old switch applies only to Claude Code.
 
 Codex reads `$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`). The user must [review and trust both hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) in Codex Settings → Hooks or via `/hooks` in the CLI. Open Bot Police never grants trust. Settings shows which events have reached the app since launch. `PostToolUse` adds context and `Stop` can ask the agent to continue. A hook with a different turn ID cannot take the previous turn’s findings.
 
 ## The API and the interface
 
-- `GET /api/state` lists the agents in order: id, name, tag, folder, whether that folder exists, `copies_in_use` and whether it can be steered.
+- `GET /api/state` lists the agents in order: id, name, tag, folder, whether that folder exists, and whether it can be steered. Each session says whether it's `listening` (a prompt sent now reaches it where it's open) and since when it has `rested`, and each finding when it was `sent`.
 - `source` is a string checked against the registry, not a fixed list.
 - The interface takes names, tags, order and behaviour from that list. Adding an agent changes nothing there, apart from an optional tag colour in `sensor.css`.
 

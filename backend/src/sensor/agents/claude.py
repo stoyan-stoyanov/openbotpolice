@@ -1,11 +1,12 @@
 """Claude Code: its sessions, how to read them, and how to send one a prompt.
 
 Claude Code writes `~/.claude/projects/<project>/<session>.jsonl`, a line per message block, and a
-helper's work to `<session>/subagents/agent-*.jsonl` beside it. A session that lives in the Claude
-app opens there, with the prompt copied to paste: the app shows only the turns it runs itself, and
-its own Claude Code may be newer than the one on the PATH. Otherwise a session that isn't in use
-takes the prompt as a new turn run without a window (`claude --resume <id> -p`); one in use gets it
-copied.
+helper's work to `<session>/subagents/agent-*.jsonl` beside it. A session that's open, in a
+terminal, the Claude app or a tool that runs Claude Code, takes a prompt through Sensor's waiting
+hook, as a turn of its own (`wake.py`); Claude Code's records of its running processes say which
+sessions are open (`open_now`). One that's closed takes it as a new turn run without a window
+(`claude --resume <id> -p`), by the newest Claude Code installed: the Claude app's own may be newer
+than the one on the PATH.
 """
 
 from __future__ import annotations
@@ -17,9 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
-from .. import handoff, steer
+from .. import handoff, steer, wake
 from ..files import Found, entries, found_file
 from ..transcripts import (
     SCRIPT_ARGS_CAP,
@@ -71,6 +71,21 @@ def relayed(origin: Any) -> str:
         return ""
     name = origin.get("name") if isinstance(origin.get("name"), str) else ""
     return f"Relayed from another session{f' ({name})' if name else ''}: {origin['body'].strip()}"
+
+
+def sent(content: Any) -> tuple[str, str]:
+    """The prompt Sensor sent, in what a background hook woke the agent with, and who sent it
+    (`wake.sender`): Claude Code puts what Sensor's waiting hook printed inside a notification
+    and a reminder."""
+    given = text_of(content)
+    return wake.sent_text(given).rsplit("</system-reminder>", 1)[0].strip(), wake.sender(given)
+
+
+def own_words(ctx: Context, text: str, at: str) -> Event:
+    """A message typed into the session as the turn it opens or adds to. A prompt Sensor sent a
+    closed session arrives the same way, marked: it says so."""
+    by = wake.sender(text, first=True)
+    return open_turn(ctx, wake.sent_text(text) if by else text, at, by)
 
 
 def asked(text: str) -> str:
@@ -171,7 +186,8 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         # so it names the session meanwhile; it's the request only once it's sent.
         queued = record.get("content")
         if record.get("operation") == "enqueue" and isinstance(queued, str):
-            name_from(ctx, asked(queued))
+            # A prompt Sensor sent names nothing.
+            name_from(ctx, "" if wake.sender(asked(queued), first=True) else asked(queued))
         return events
     inline_helper = bool(record.get("isSidechain")) and not ctx.helper
     # A command that runs to completion on its own (`claude -p "/code-review"`, `/model`) logs
@@ -196,6 +212,13 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         if record.get("isMeta") or record.get("isCompactSummary"):
             return events
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
+            text, by = sent(message.get("content"))
+            if text:
+                # Sensor's waiting hook woke the agent with a prompt (Send, Fix all, Steering by
+                # itself): it starts a turn, and adds to what the user asked.
+                if text not in ctx.opened:
+                    events.append(open_turn(ctx, text, at, by))
+                return events
             # A background task finished after the turn ended: keep the turn open so the agent's
             # follow-up work and reply close cleanly at its next `end_turn` instead of waiting.
             ctx.turn_open = ctx.turn_open or bool(ctx.turn_at)
@@ -209,7 +232,7 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
                 text = f"{command.group(1).strip()} {args.group(1).strip() if args else ''}".strip()
                 events.append(open_turn(ctx, text, at))
             elif text := asked(content):
-                events.append(open_turn(ctx, text, at))
+                events.append(own_words(ctx, text, at))
             return events
         texts = []
         for block in content if isinstance(content, list) else []:
@@ -230,7 +253,7 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         if text.startswith("[Request interrupted by user"):
             events += end_turn(ctx, at)
         elif text := asked(text):
-            events.append(open_turn(ctx, text, at))
+            events.append(own_words(ctx, text, at))
         return events
     if kind == "assistant":
         ctx.blocked = False
@@ -261,12 +284,25 @@ def finish_chunk(ctx: Context, at: str = "") -> list[Event]:
 # Sending ------------------------------------------------------------------------------------
 
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
-APP = "com.anthropic.claudefordesktop"
-APP_SESSIONS = Path.home() / "Library/Application Support/Claude/claude-code-sessions"
 APP_CLIS = Path.home() / "Library/Application Support/Claude/claude-code"
 VERSIONS = Path.home() / ".local/share/claude/versions"
-# What a session says started it when the Claude app runs it.
+# What a session says started it when the Claude app runs it, and when its terminal UI does.
 DESKTOP = "claude-desktop"
+TERMINAL = "cli"
+# The permission modes by how a review reads them, as a saved session keeps its own.
+MODES = {words: mode for mode, words in ACCESS.items()}
+
+
+def resume_mode(access: str) -> list[str]:
+    """The permission mode for a turn run without a window, from the session's own. Without one
+    such a run is in the default mode whatever the session's was: every edit is declined, and the
+    run still ends well, having fixed nothing. A session whose edits apply without asking keeps
+    that; one that allowed more gets no more than that with nobody there to watch; a planning
+    session stays one."""
+    mode = MODES.get(access, access)
+    if mode in ("acceptEdits", "bypassPermissions", "auto"):
+        return ["--permission-mode", "acceptEdits"]
+    return ["--permission-mode", "plan"] if mode == "plan" else []
 
 
 def version(command: str) -> tuple[int, ...]:
@@ -297,50 +333,50 @@ def command() -> str | None:
     return max(usable, key=version) if usable else None
 
 
-def app_session(cli_session: str) -> str | None:
-    """The Claude app's own id for the session it runs as this Claude Code session. Several records
-    can name it (one archived, or one whose last answer came from it): the one running it now wins,
-    then one not archived, then the latest."""
-    best: tuple[tuple[int, int, float], str] | None = None
-    for path in APP_SESSIONS.glob("*/*/local_*.json"):
-        try:
-            text = path.read_text(errors="replace")
-            if cli_session not in text:
-                continue
-            record = json.loads(text)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(record, dict):
-            continue
-        found = record.get("sessionId")
-        current = record.get("cliSessionId") == cli_session
-        if not (isinstance(found, str) and found.startswith("local_")):
-            continue
-        if not current and record.get("lastAssistantCliSessionId") != cli_session:
-            continue
-        latest = record.get("lastActivityAt")
-        rank = (
-            int(current),
-            int(not record.get("isArchived")),
-            latest if isinstance(latest, int | float) else 0,
-        )
-        if best is None or rank > best[0]:
-            best = (rank, found)
-    return best[1] if best else None
-
-
-def open_in_app(cli_session: str) -> handoff.Outcome:
-    """The session opened in the Claude app, where the user pastes the prompt and watches it work."""
-    if (local := app_session(cli_session)) and handoff.open_link(
-        f"claude://code/continue?session={quote(local)}&source=sensor"
-    ):
-        return handoff.copy("Opened the session in Claude. The prompt is copied: paste it there.")
-    subprocess.run(["open", "-b", APP], check=False, timeout=10, capture_output=True)
-    return handoff.copy("The prompt is copied: paste it into the session in Claude.")
-
-
 def config_folder() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def _running(pid: int, began: str) -> bool:
+    """Whether the process is still the one a record of Claude Code's names: it's there, and
+    started when the record says, where both can be told."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass  # there, and another user's
+    if not began:
+        return True
+    try:
+        done = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    said = " ".join(done.stdout.split())
+    return not said or said == " ".join(began.split())
+
+
+def open_now(session_id: str) -> bool | None:
+    """Whether a Claude Code that's running has the session open: Claude Code keeps a record of
+    each of its processes (`<config>/sessions/<pid>.json`: the process, when it started, the
+    session it has open), in a terminal, the Claude app or under a tool alike. None when it keeps
+    none, as older versions don't."""
+    folder = config_folder() / "sessions"
+    if not folder.is_dir():
+        return None
+    for path in folder.glob("*.json"):
+        try:
+            record = json.loads(path.read_text(errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("sessionId") != session_id:
+            continue
+        pid = record.get("pid")
+        if isinstance(pid, int) and _running(pid, str(record.get("procStart") or "")):
+            return True
+    return False
 
 
 class ClaudeCode(Agent):
@@ -348,9 +384,18 @@ class ClaudeCode(Agent):
     name = "Claude Code"
     tag = "Claude"
     turn_marks = ("user", "end_turn", "stop_hook_summary", "local_command")
-    copies_in_use = True
     hook_events = steer.EVENTS
     legacy_steering = True
+    # A hook started with the session and at each stop, run in the background: when it ends with
+    # code 2 Claude Code wakes the agent with what it printed. `CLAUDE_CODE_ENTRYPOINT` says what
+    # runs the session: its terminal UI, the Claude app, or something else. A run given its one
+    # prompt (`claude -p`) holds its answer back until its hooks end, so elsewhere the hook waits
+    # only where a tool keeps the session open and answers for a person: it feeds it messages as
+    # they come, and takes its permission prompts.
+    wake_events = ("SessionStart", "Stop")
+    wake_entry = {"asyncRewake": True}
+    wake_hosts = ("CLAUDE_CODE_ENTRYPOINT", (TERMINAL, DESKTOP))
+    wake_kept = (("--input-format stream-json", "--input-format=stream-json"), ("--permission-prompt-tool",))
 
     @classmethod
     def home(cls) -> Path:
@@ -395,21 +440,30 @@ class ClaudeCode(Agent):
         return finish_chunk(ctx, at)
 
     def send(self, send: handoff.Send) -> handoff.Outcome:
-        if sys.platform == "darwin" and send.entrypoint == DESKTOP:
-            return open_in_app(send.session_id)
-        if send.active:
-            return handoff.copy(
-                "This session is in use, so the prompt was copied: paste it into the session."
+        # A session that's open never comes here: its prompt waits for it (`wake.Waker.hold`).
+        if send.runs.running(send.key):
+            return handoff.failed(
+                "Claude Code is still working on the last prompt there. Send it again after."
             )
         found = command()
         if not found:
-            return handoff.copy("Sensor couldn't find Claude Code's command, so the prompt was copied.")
+            return handoff.failed("Claude Code isn't installed here, so there's nothing to send to.")
         if not Path(send.folder).is_dir():
-            return handoff.copy("The session's folder is gone, so the prompt was copied.")
-        return send.start([found, "--resume", send.session_id, "-p"])
+            return handoff.failed("Session missing: its folder is gone.")
+        return send.start([found, "--resume", send.session_id, "-p", *resume_mode(send.access)])
+
+    def held(self, session_id: str) -> bool | None:
+        return open_now(session_id)
 
     def hooks_file(self) -> Path | None:
         return config_folder() / "settings.json"
+
+    @classmethod
+    def wakes(cls, event: str, host: str) -> bool:
+        # The Claude app keeps a wake until the first message sent in it since it opened the
+        # session, and runs the two as one turn: there, and under a tool that runs Claude Code,
+        # only a hook started at a stop, which follows such a message, starts a turn.
+        return host == TERMINAL or event == "Stop"
 
     @classmethod
     def hook_answer(cls, event: str, text: str) -> dict[str, Any]:

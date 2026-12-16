@@ -1,15 +1,15 @@
-import { ChevronLeft, ChevronRight, ClipboardCopy, Send } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Send } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { has } from "@/lib/platform";
 import type { Finding, Session } from "@/lib/types";
 import { useIssueActions } from "./actions";
-import { inUse, useBoard, useSession, useSessionIssues } from "./board";
+import { sentState, useSession, useSessionIssues } from "./board";
 import { CATEGORIES } from "./categories";
 import { kept, useFilters } from "./filters";
-import { Details, IssueIcon, More, SendButtons, SendPreview } from "./finding";
-import { issueState, sessionLabel } from "./format";
-import { nextWaiting, ordered } from "./grouping";
+import { Details, IssueIcon, More } from "./finding";
+import { issueState, placeName, sessionLabel } from "./format";
+import { nextWaiting, ordered, projectOf } from "./grouping";
 import { useMenu, type Command } from "./menu";
 import { useNav } from "./nav";
 import { notify } from "./notify";
@@ -28,24 +28,28 @@ type Props = {
   finding: Finding;
   at: number;
   count: number;
-  sent: boolean;
   session: Session | undefined;
   sessionName: string;
+  /** Where Back goes: the list the issue was opened from. */
+  backTo: string;
   onStep: (by: number) => void;
   onChange: (finding: Finding) => void;
   onSent: (id: string) => void;
 };
 
-function Issue({ finding, at, count, sent, session, sessionName, onStep, onChange, onSent }: Props) {
+function Issue({ finding, at, count, session, sessionName, backTo, onStep, onChange, onSent }: Props) {
   const back = useNav((state) => state.back);
   const now = useNow();
-  const actions = useIssueActions(finding, inUse(session, now), onChange, onSent);
+  const actions = useIssueActions(finding, onChange, onSent);
   const open = finding.status === "open";
+  const sent = sentState(finding, session);
+  // Sent, and the agent's work on it isn't over: nothing to send until it's fixed or wasn't.
+  const waits = open && sent === "sent";
 
   const commands: Partial<Record<Command, () => void>> = {
-    "copy-prompt": actions.copyPrompt,
     "copy-markdown": actions.copyMarkdown,
-    ...(open && !actions.busy ? { send: actions.primary, ignore: actions.ignore } : {}),
+    ...(open && !waits && !actions.busy ? { send: actions.send } : {}),
+    ...(open && !actions.busy ? { ignore: actions.ignore } : {}),
     ...(finding.status === "ignored" && !actions.busy ? { reopen: actions.reopen } : {}),
     ...(at > 0 ? { previous: () => onStep(-1) } : {}),
     ...(at < count - 1 ? { next: () => onStep(1) } : {}),
@@ -54,8 +58,8 @@ function Issue({ finding, at, count, sent, session, sessionName, onStep, onChang
     commands[command]?.(),
   );
 
-  // ← and → or j and k go between the issues; Esc backs out of sending, then goes back. Without a
-  // menu bar (Linux, a browser) Ctrl does what the menu's ⌘ shortcuts do on macOS.
+  // ← and → or j and k go between the issues; Esc goes back. Without a menu bar (Linux, a
+  // browser) Ctrl does what the menu's ⌘ shortcuts do on macOS.
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     keys.current = (event: KeyboardEvent) => {
@@ -72,7 +76,7 @@ function Issue({ finding, at, count, sent, session, sessionName, onStep, onChang
         const command = has.menuBar() ? undefined : CTRL_KEYS[event.key];
         if (!command || !commands[command]) return;
         commands[command]?.();
-      } else if (event.key === "Escape") (actions.confirming ? () => actions.setConfirming(false) : back)();
+      } else if (event.key === "Escape") back();
       else if (["j", "ArrowRight"].includes(event.key)) onStep(1);
       else if (["k", "ArrowLeft"].includes(event.key)) onStep(-1);
       else return;
@@ -89,7 +93,7 @@ function Issue({ finding, at, count, sent, session, sessionName, onStep, onChang
     <div className="sensor-issue-page">
       <div className="sensor-scroll">
         <div className="sensor-page">
-          <BackBar to={sessionName} />
+          <BackBar to={backTo} />
           <header className="sensor-issue-head">
             <IssueIcon finding={finding} />
             <div className="min-w-0 flex-1">
@@ -98,16 +102,13 @@ function Issue({ finding, at, count, sent, session, sessionName, onStep, onChang
                   CATEGORIES[finding.category].label,
                   `${finding.severity[0].toUpperCase()}${finding.severity.slice(1)}`,
                   issueState(finding, now, sent),
+                  sessionName,
                 ].join(" · ")}
               </p>
               <h1 className="sensor-issue-title">{finding.title}</h1>
             </div>
           </header>
-          {actions.confirming ? (
-            <SendPreview title={`Send to ${actions.agent}`} prompt={actions.prompt} />
-          ) : (
-            <Details finding={finding} />
-          )}
+          <Details finding={finding} />
         </div>
       </div>
       <footer className="sensor-issue-bar">
@@ -129,49 +130,41 @@ function Issue({ finding, at, count, sent, session, sessionName, onStep, onChang
             </button>
           </div>
           <div className="flex-1" />
-          {actions.confirming ? (
-            <SendButtons
-              busy={actions.busy}
-              onCancel={() => actions.setConfirming(false)}
-              onCopy={actions.copyInstead}
-              onSend={actions.send}
-            />
-          ) : (
+          <More onMarkdown={actions.copyMarkdown} />
+          {open ? (
             <>
-              <More onPrompt={actions.copyPrompt} onMarkdown={actions.copyMarkdown} />
-              {open ? (
-                <>
-                  <Button
-                    variant="ghost"
-                    className="sensor-fill-button px-4"
-                    disabled={actions.busy}
-                    onClick={actions.ignore}
-                  >
-                    Ignore
-                  </Button>
-                  <Button className="sensor-primary px-5" onClick={actions.primary}>
-                    {actions.copies ? (
-                      <>
-                        <ClipboardCopy /> Copy fix prompt
-                      </>
-                    ) : (
-                      <>
-                        <Send /> Send to {actions.agent}
-                      </>
-                    )}
-                  </Button>
-                </>
-              ) : finding.status === "ignored" ? (
-                <Button
-                  variant="ghost"
-                  className="sensor-fill-button px-4"
-                  disabled={actions.busy}
-                  onClick={actions.reopen}
-                >
-                  Reopen
+              <Button
+                variant="ghost"
+                className="sensor-fill-button px-4"
+                disabled={actions.busy}
+                onClick={actions.ignore}
+              >
+                Ignore
+              </Button>
+              {waits ? (
+                <Button className="sensor-primary px-5" disabled>
+                  <Check /> Sent
                 </Button>
-              ) : null}
+              ) : (
+                // One click sends it: nothing is shown first to confirm.
+                <Button className="sensor-primary px-5" disabled={actions.busy} onClick={actions.send}>
+                  <Send /> {sent === "unfixed" ? "Re-send" : `Send to ${actions.agent}`}
+                </Button>
+              )}
             </>
+          ) : finding.status === "ignored" ? (
+            <Button
+              variant="ghost"
+              className="sensor-fill-button px-4"
+              disabled={actions.busy}
+              onClick={actions.reopen}
+            >
+              Reopen
+            </Button>
+          ) : (
+            <Button className="sensor-primary px-5" disabled>
+              <Check /> Fixed
+            </Button>
           )}
         </div>
       </footer>
@@ -180,20 +173,21 @@ function Issue({ finding, at, count, sent, session, sessionName, onStep, onChang
 }
 
 /** One issue on its own page: what went wrong and the evidence, with its buttons always at the
- * bottom, Previous and Next among them. Doing it or ignoring it shows the next open issue; when none
- * are left, the session's list. */
+ * bottom, Previous and Next among them, which go through its session's issues. Send sends it at
+ * the click and leaves it here, where its button says how it went: Sent, then Fixed, or Re-send
+ * when the agent stopped without fixing it. Ignoring it shows the session's next open issue that
+ * waits on the user; when none are left, the list it was opened from. */
 export function IssuePage() {
   const session = useNav((state) => state.session);
   const issue = useNav((state) => state.issue);
+  const from = useNav((state) => state.from);
   const openIssue = useNav((state) => state.openIssue);
   const known = useSession(session);
-  const handled = useBoard((state) => state.handled);
-  const handle = useBoard((state) => state.handle);
-  const { findings, failed, retry, replace } = useSessionIssues(session);
+  const { findings, failed, retry, replace, markSent } = useSessionIssues(session);
   const category = useFilters((state) => state.category);
   const days = useFilters((state) => state.days);
   const all = ordered(findings ?? []);
-  // The session page's issues, as filtered there; all of them for one the filters leave out.
+  // The session's issues, as its project's page filters them; all of them for one they leave out.
   const shown = all.filter((item) => kept(item, { category, days }));
   const list = shown.some((item) => item.id === issue) ? shown : all;
   const at = list.findIndex((item) => item.id === issue);
@@ -204,7 +198,7 @@ export function IssuePage() {
     return (
       <div className="sensor-scroll">
         <div className="sensor-page">
-          <BackBar to={known ? sessionLabel(known.title, known.project, known.branch).name : "Back"} />
+          <BackBar to={from === "project" && known ? placeName(projectOf(known)) || "Back" : "Overview"} />
           <div className="sensor-empty" role={failed ? "alert" : undefined}>
             <p>{failed ? "Couldn't load this issue" : "This issue isn't here any more"}</p>
             {failed ? (
@@ -223,12 +217,13 @@ export function IssuePage() {
     finding.session_branch,
   );
 
-  /** Past one issue: on to the next open one, or back to the session when none are left; unless
-   * the user moved on while it was being done, as the answer can take a minute. */
-  const advance = (done: string, handledNow: Set<string>) => {
+  /** Past one issue: on to the session's next open one that isn't with its agent, or back to the
+   * list when none are left; unless the user moved on while it was being done. */
+  const advance = (done: string) => {
     const nav = useNav.getState();
     if (nav.page !== "issue" || nav.issue !== done) return;
-    const next = nextWaiting(list, handledNow, done);
+    const sent = list.filter((item) => sentState(item, known) === "sent").map((item) => item.id);
+    const next = nextWaiting(list, new Set(sent), done);
     if (next) return openIssue(next.id);
     notify.success("Nothing left to look at in this session.");
     useNav.getState().back();
@@ -239,21 +234,18 @@ export function IssuePage() {
       finding={finding}
       at={at}
       count={list.length}
-      sent={handled.has(finding.id)}
       session={known}
       sessionName={name}
+      backTo={from === "project" && known ? placeName(projectOf(known)) || "Back" : "Overview"}
       onStep={(by) => {
         const next = list[at + by];
         if (next) openIssue(next.id);
       }}
       onChange={(changed) => {
         replace(changed);
-        if (changed.status !== "open") advance(changed.id, handled);
+        if (changed.status !== "open") advance(changed.id);
       }}
-      onSent={(id) => {
-        handle([id]);
-        advance(id, new Set([...handled, id]));
-      }}
+      onSent={(id) => markSent([id])}
     />
   );
 }

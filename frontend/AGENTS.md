@@ -7,7 +7,7 @@ React and TypeScript on Vite, with Tailwind and shadcn's components underneath a
 - `src/components/`: parts with no app state. shadcn's `ui/`, the Settings layout, provider logos.
 - `src/sensor/`: the app.
   - Stores: `store.ts` (the engine's state, and saves), `board.ts` (the sessions and issues the pages share), `nav.ts`, `filters.ts`, `layout.ts`, `connections.ts` (model providers).
-  - Pages: `overview`, `project`, `session`, `issue`, `search`, `onboarding`, and `settings/` with a file per section.
+  - Pages: `overview`, `project`, `issue`, `search`, `onboarding`, and `settings/` with a file per section. A session has no page: it's a card of its issues (`rows.SessionIssues`) on the overview and its project's page.
   - Parts: `chrome`, `sidebar`, `parts`, `rows`, `finding`, `providers`, `model-menu`.
   - Helpers: `agents`, `categories`, `format`, `grouping`, `prompts`, `actions`.
 - `src/test/`: test setup, and the synthetic data every test builds from (`fixture.ts`).
@@ -20,5 +20,8 @@ Words:
 Learnings:
 
 - The interface never names an agent: `agents.ts` reads the engine's list, so a new agent needs no change here.
+- Send, Re-send and Fix all send at the click, with nothing shown first to confirm (the user asked for one click, 2026-12-16). Fix all loads the session's full issues when clicked, since a list's are brief and the prompt quotes their evidence.
+- An issue is one click from a list. Back from it goes to the list it was opened from (`nav.from`: the overview or its project's page), also after stepping to the next issue.
+- A fix prompt is only ever sent, never copied. Where an open issue stands with its agent (`board.sentState`: not sent, sent, or not fixed) comes from the engine: the issue's `sent` and its session's `rested`. No count changes when an issue is sent, so the lists of issues also load again when `state.sends` does.
 - `analytics.css` loads before `sensor.css`, and `index.css` after both (`main.tsx` imports the app first). Sensor's rules win over Tailwind's utilities because they're outside its layers, whatever the order.
 - A Settings card (`.sensor-group`) is the content's card inside `.sensor-content`; onboarding, outside it, keeps Tailwind's card.
