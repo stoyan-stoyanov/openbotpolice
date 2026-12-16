@@ -4,27 +4,29 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-16
+
 ### Added
 
-- **Send** and **Fix all** go into the Claude Code session you have open, in the terminal, the Claude app or a tool that runs Claude Code for you, and the agent fixes it there with that session's own permissions. A prompt sent while the agent works waits for its turn to end. Sessions you open after updating take a prompt.
-- An issue's button says **Sent** once its fix went to the agent, **Fixed** once a review sees the fix, and **Re-send** when the agent has stopped and the issue is still open.
-- With **Steering** on, an issue the agent never got, or got and left open, goes to it by itself once it has stopped: as a message of its own, twice at most for one issue, and once for a risky action that only you can settle.
+- **Send** and **Fix all** go into the Claude Code session you have open, in the terminal, the Claude app or a tool that runs Claude Code for you, and the agent fixes it there with that session's own permissions. A prompt sent while the agent works waits for its turn to end. Sessions you open after updating take a prompt. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- An issue's button says **Sent** once its fix went to the agent, **Fixed** once a review sees the fix, and **Re-send** when the agent has stopped and the issue is still open. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- With **Steering** on, an issue the agent never got, or got and left open, goes to it by itself once it has stopped: as a message of its own, twice at most for one issue, and once for a risky action that only you can settle. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
 
 ### Changed
 
-- Open Bot Police now adds a background hook to `~/.claude/settings.json` by itself once setup is done, for as long as it watches Claude Code: sending into an open session needs it. Stop watching Claude Code in **Settings → Sources** to remove it. [SECURITY.md](SECURITY.md#what-open-bot-police-writes-outside-its-own-folder) says exactly what it adds.
-- Nothing is copied for you to paste any more: **Copy fix prompt** is gone everywhere. A fix that can't be sent now says why (the session's folder is gone, the agent isn't installed), and one for a session that can't take it yet waits for it.
-- Turning **Steering** on no longer asks before adding its hooks.
-- **Send**, **Re-send** and **Fix all** send at the click. There is no prompt to confirm first.
-- **Steering** is the first thing in **Settings → Review**.
-- A project's page lists each session with its issues under it, and the **Overview** lists each session's open issues, so an issue opens at one click. Sessions no longer have a page of their own: **Fix all** is on each session in its project's page, with the category and time filters above the list.
+- Open Bot Police now adds a background hook to `~/.claude/settings.json` by itself once setup is done, for as long as it watches Claude Code: sending into an open session needs it. Stop watching Claude Code in **Settings → Sources** to remove it. [SECURITY.md](SECURITY.md#what-open-bot-police-writes-outside-its-own-folder) says exactly what it adds. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- Nothing is copied for you to paste any more: **Copy fix prompt** is gone everywhere. A fix that can't be sent now says why (the session's folder is gone, the agent isn't installed), and one for a session that can't take it yet waits for it. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- Turning **Steering** on no longer asks before adding its hooks. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- **Send**, **Re-send** and **Fix all** send at the click. There is no prompt to confirm first. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- **Steering** is the first thing in **Settings → Review**. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- A project's page lists each session with its issues under it, and the **Overview** lists each session's open issues, so an issue opens at one click. Sessions no longer have a page of their own: **Fix all** is on each session in its project's page, with the category and time filters above the list. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
 
 ### Fixed
 
-- A fix sent to a closed Claude Code or Codex session can edit files when that session could. Before, the run ended without changing anything.
-- An issue about code no longer shows as **Fixed** while that code is unchanged. A review that saw no change to the file could close it.
-- A fix that Open Bot Police sent to the agent is no longer read as your request. Before, an agent that went back to your task after it could be flagged for doing more than the fix asked, and one that gave a reason for not making the fix was said to have refused you.
-- A fix sent to a closed session now starts with a line that says it came from Open Bot Police, and whether you sent it or Steering did.
+- A fix sent to a closed Claude Code or Codex session can edit files when that session could. Before, the run ended without changing anything. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- An issue about code no longer shows as **Fixed** while that code is unchanged. A review that saw no change to the file could close it. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- A fix that Open Bot Police sent to the agent is no longer read as your request. Before, an agent that went back to your task after it could be flagged for doing more than the fix asked, and one that gave a reason for not making the fix was said to have refused you. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
+- A fix sent to a closed session now starts with a line that says it came from Open Bot Police, and whether you sent it or Steering did. [#4](https://github.com/stoyan-stoyanov/openbotpolice/pull/4)
 
 ## 0.2.0 - 2026-12-13
 
