@@ -1,6 +1,10 @@
 <div align="center">
 
-<p><a href="https://openbotpolice.com"><img src="frontend/public/sensor-icon.png" width="28" alt="" valign="middle">&nbsp;&nbsp;<strong>Open Bot Police</strong></a></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.svg">
+  <img alt="Open Bot Police" src="docs/logo-dark.svg" height="36">
+</picture>
 
 # Make sure your agents stay aligned
 
