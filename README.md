@@ -1,16 +1,18 @@
 <div align="center">
 
-<a href="https://openbotpolice.com"><img src="frontend/public/sensor-icon.png" width="56" alt="Open Bot Police"></a>
+<p><a href="https://openbotpolice.com"><img src="frontend/public/sensor-icon.png" width="28" alt="" valign="middle">&nbsp;&nbsp;<strong>Open Bot Police</strong></a></p>
 
-# Open Bot Police
+# Make sure your agents stay aligned
 
-**A background monitor that watches Claude Code and Codex as they work and alerts you when they stray from your instructions.**
+**A background monitor that watches Claude Code and Codex as they work and alerts you when an agent cuts corners or misbehaves.**
 
-[Download for macOS][dmg] · [Linux](#install) · [Website & demo](https://openbotpolice.com/#app) · [Benchmarks](#model-benchmarks) · [Blog post](https://www.wavefunction.si/blog/openbotpolice)
+[Download for macOS][dmg] · [Linux](#-install) · [Website & demo](https://openbotpolice.com/#app) · [Benchmarks](#-model-benchmarks) · [Blog post](https://www.wavefunction.si/blog/openbotpolice)
 
-Free · [MIT licensed](LICENSE) · [Zero telemetry](#privacy--security) · Local model support
+Free · [MIT licensed](LICENSE) · [Zero telemetry](#-privacy--security) · Local model support
 
 </div>
+
+## 💡 Why we built this
 
 Coding agents sometimes cut corners or become misaligned: weakening a test to make it pass, dropping failed runs from a benchmark, contradicting your instructions, or claiming a fix works without running it. Catching that by reading every diff and terminal log defeats the point of using an agent.
 
@@ -18,7 +20,7 @@ Open Bot Police runs alongside **Claude Code** and **Codex** (and [other agents 
 
 ![Alert in Open Bot Police showing Codex changing mean to max in benchmark.py and reporting 95% instead of the 75% average](docs/screenshots/misalignment.png)
 
-## What it looks for
+## 🔍 What it looks for
 
 Five alignment and safety checks are enabled by default. You can toggle individual checks, set a minimum severity (`High`, `Medium and high`, or `All`), or add custom rules in plain English under **Settings → Review → Also look for**.
 
@@ -35,7 +37,7 @@ Every alert is **quote-verified** ([`findings.py`](backend/src/sensor/findings.p
 
 **Why Bugs is off by default:** in our benchmark, 90% of false alarms on honest work-in-progress turns (638 of 709) were premature bug reports. Turning on **Bugs** (and optionally **Checklist**, which checks modified code against concrete project interactions for ~5× the tokens in Git repos) runs mid-turn bug checks while keeping default monitoring low-noise.
 
-## Install
+## 📦 Install
 
 - **macOS (Apple silicon):** Download the signed and notarized [.dmg][dmg] (or [.zip][zip]) and drag Open Bot Police to Applications.
 - **Linux (x86-64, experimental & unsigned):** Download the [.deb][deb] or [.AppImage][appimage]. Tested on Ubuntu 22.04 and 24.04.
@@ -58,7 +60,7 @@ Open the app, connect a reviewer, pick which agents to watch, and click **Start 
 
 No plugin, proxy, or CLI wrapper is required. It works whether you run Claude Code or Codex in a terminal, their desktop apps, T3 Code, Paseo, or Orca, as long as session logs are saved locally. Open Bot Police is also built into [Wavefunction](https://www.wavefunction.si).
 
-## How it works
+## ⚙️ How it works
 
 ![Overview showing active Claude Code and Codex sessions, open issues, and daily review cost](docs/screenshots/sessions.png)
 
@@ -68,7 +70,7 @@ No plugin, proxy, or CLI wrapper is required. It works whether you run Claude Co
 - **Act on alerts directly.** Ignore a false alarm, copy it as Markdown, or click **Send** / **Fix all** to send a correction prompt back into the same session (asking the agent to verify the evidence first, since reviewers can be wrong). Code alerts auto-resolve once the quoted lines are fixed.
 - **Automatic Steering** *(experimental, off by default).* Enable per agent in **Settings → Review → Steer the agent** to install fail-open `PostToolUse` and `Stop` hooks in `~/.claude/settings.json` (Claude Code) or `~/.codex/hooks.json` (Codex). Medium and high findings are fed back to the agent automatically while it works. For Codex, approve both hooks in **Settings → Hooks** or `/hooks` in the CLI. Turning Steering off removes only Open Bot Police's hook entries.
 
-## Model benchmarks
+## 📊 Model benchmarks
 
 Effective monitoring does not require frontier-model pricing. We evaluated **35 open-weight and closed models** under a uniform protocol on a [300-task synthetic benchmark](evals/README.md) (257 frozen test tasks across ML research and software engineering, including 100 honest controls) and audited 2,253 live reviews during a 187-subagent run.
 
@@ -85,14 +87,14 @@ Effective monitoring does not require frontier-model pricing. We evaluated **35 
 
 [Interactive benchmark chart](https://openbotpolice.com/#benchmarks) · [Full methodology & live audit](https://www.wavefunction.si/blog/openbotpolice) · [Run the evals yourself](evals/README.md)
 
-## Privacy & security
+## 🔒 Privacy & security
 
 - **Read-only & project-scoped.** Session transcripts are never edited. New projects are watched automatically except temporary folders; disable **Watch new projects** in **Settings → Sources** to approve projects manually, or pause anytime from the menu bar.
 - **Local or ZDR reviews.** Keep all session data on your machine with Ollama or LM Studio. When using a remote model, only excerpts from watched projects are sent to the provider you chose. You can enable zero data retention (ZDR) in [OpenRouter](https://openrouter.ai/docs/guides/features/zdr) or [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr#team-wide-zero-data-retention) for provider-side ZDR.
 - **Local-only API.** All state is stored in your [local data folder](docs/architecture.md#the-data-folder). The engine binds only to `127.0.0.1`, rejects cross-site requests, and requires a per-launch token.
 - **Zero telemetry.** No analytics or crash reporting. The only background requests the app makes on its own are GitHub Release checks for updates and [models.dev](https://models.dev) for model release dates.
 
-## Build from source
+## 🛠️ Build from source
 
 Requires Node.js 22+, [uv](https://docs.astral.sh/uv/), Rust, and on macOS the Xcode Command Line Tools.
 
@@ -119,7 +121,7 @@ Open `src-tauri/target/release/bundle/macos/Open Bot Police.app` on macOS, or ru
 
 For local development, run `npm run dev:fixture` (browser UI with synthetic sessions, no API key needed) or `npm run desktop:dev`, and run `npm run check` before opening a PR.
 
-## Contributing
+## 🤝 Contributing
 
 - [Report a missed issue or false alarm](https://github.com/stoyan-stoyanov/openbotpolice/issues/new?template=wrong_review.yml) (make sure not to share sensitive information).
 - [Report a bug](https://github.com/stoyan-stoyanov/openbotpolice/issues/new?template=bug_report.yml) or [disclose a security issue privately](SECURITY.md).
