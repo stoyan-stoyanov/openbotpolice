@@ -2,7 +2,7 @@ import { ChevronRight, SearchX } from "lucide-react";
 import { Fragment, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import type { Finding, Session } from "@/lib/types";
-import { OLDER_LIMIT, useBoard } from "./board";
+import { OLDER_LIMIT, sentState, useBoard, useSession } from "./board";
 import { CATEGORIES } from "./categories";
 import { SEARCH_SUBMIT } from "./chrome";
 import { useFilters } from "./filters";
@@ -58,9 +58,11 @@ function useOpen() {
       clear();
       nav.openProject(key);
     },
+    /** A session's issue; or the session itself, where its issues are listed. */
     session: (id: string, issue?: string) => {
       clear();
-      nav.openSession(id, issue);
+      if (issue) nav.openIssue(issue, id);
+      else nav.showSession(id);
     },
   };
 }
@@ -219,11 +221,12 @@ function SessionHitRow({ hit, query, onOpen }: { hit: SessionHit; query: string;
 
 function IssueHitRow({ finding, query, onOpen }: { finding: Finding; query: string; onOpen: () => void }) {
   const now = useNow();
+  const session = useSession(finding.session);
   return (
     <ListRow
       icon={<IssueIcon finding={finding} />}
       title={<Highlight text={finding.title} query={query} />}
-      detail={`${CATEGORIES[finding.category].label} · ${issueState(finding, now)}`}
+      detail={`${CATEGORIES[finding.category].label} · ${issueState(finding, now, sentState(finding, session))}`}
       settled={finding.status !== "open"}
       nested
       onOpen={onOpen}

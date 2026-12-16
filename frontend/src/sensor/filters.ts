@@ -2,12 +2,12 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Category, Finding } from "@/lib/types";
 
-/** A session page's filters: a category, and how recent. */
+/** The filters of a project's issues: a category, and how recent. */
 export type Filters = { category: Category | "all"; days: 0 | 1 | 7 };
 export const DEFAULTS: Filters = { category: "all", days: 0 };
 const DAY_MS = 86_400_000;
 
-/** The session page's filters, kept between launches; and the search, which isn't. */
+/** A project page's filters, kept between launches; and the search, which isn't. */
 export const useFilters = create<
   Filters & { query: string; set: (changes: Partial<Filters & { query: string }>) => void; clear: () => void }
 >()(
@@ -30,7 +30,7 @@ export function filtered(filters: Filters): boolean {
   return filters.category !== DEFAULTS.category || filters.days !== DEFAULTS.days;
 }
 
-/** Whether an issue is one the session page's filters keep. */
+/** Whether an issue is one the filters keep. */
 export function kept(finding: Finding, filters: Filters, now = Date.now()): boolean {
   if (filters.category !== "all" && finding.category !== filters.category) return false;
   if (!filters.days) return true;

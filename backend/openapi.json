@@ -4,10 +4,6 @@
       "AgentInfo": {
         "description": "An agent Sensor watches: how to name it, where it keeps sessions, and what it can do.",
         "properties": {
-          "copies_in_use": {
-            "title": "Copies In Use",
-            "type": "boolean"
-          },
           "folder": {
             "title": "Folder",
             "type": "string"
@@ -40,7 +36,6 @@
           "tag",
           "folder",
           "found",
-          "copies_in_use",
           "steerable"
         ],
         "title": "AgentInfo",
@@ -513,6 +508,17 @@
             "title": "Request",
             "type": "string"
           },
+          "sent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
+          },
           "session": {
             "title": "Session",
             "type": "string"
@@ -603,7 +609,8 @@
           "model",
           "status",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "sent"
         ],
         "title": "Finding",
         "type": "object"
@@ -1474,7 +1481,7 @@
         "type": "object"
       },
       "Run": {
-        "description": "A turn Sensor started in a session without a window, until an hour after it ends.",
+        "description": "A turn Sensor started in a session without a window, or a prompt waiting for an open\nsession's turn to end, until an hour after it ends. A prompt is `queued`, then `sent` (the\nsession took it) or `unsent` (it closed first).",
         "properties": {
           "agent": {
             "title": "Agent",
@@ -1507,7 +1514,10 @@
             "enum": [
               "running",
               "done",
-              "failed"
+              "failed",
+              "queued",
+              "sent",
+              "unsent"
             ],
             "title": "Status",
             "type": "string"
@@ -1575,8 +1585,16 @@
         "type": "object"
       },
       "SendAllRequest": {
-        "description": "Every open issue of a session in one prompt.",
+        "description": "A session's open issues in one prompt: the ones it was made from, or every one.",
         "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Ids",
+            "type": "array"
+          },
           "prompt": {
             "maxLength": 60000,
             "minLength": 1,
@@ -1606,7 +1624,7 @@
         "type": "object"
       },
       "SendResult": {
-        "description": "started: a turn began in the session; queued: the agent runs it next; copy: nothing sent,\nthe prompt is to be pasted; failed: why not. `handoff.Outcome`.",
+        "description": "started: a turn began in the session; queued: the agent runs it next, or as soon as the\nsession can take it; failed: why not. `handoff.Outcome`.",
         "properties": {
           "detail": {
             "title": "Detail",
@@ -1616,7 +1634,6 @@
             "enum": [
               "started",
               "queued",
-              "copy",
               "failed"
             ],
             "title": "Status",
@@ -1655,6 +1672,10 @@
             "title": "Last Activity",
             "type": "string"
           },
+          "listening": {
+            "title": "Listening",
+            "type": "boolean"
+          },
           "open": {
             "title": "Open",
             "type": "integer"
@@ -1666,6 +1687,17 @@
           "repo": {
             "title": "Repo",
             "type": "string"
+          },
+          "rested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rested"
           },
           "reviewing": {
             "title": "Reviewing",
@@ -1700,6 +1732,8 @@
           "last_activity",
           "working",
           "reviewing",
+          "listening",
+          "rested",
           "open",
           "error"
         ],
@@ -1916,6 +1950,10 @@
             "title": "Runs",
             "type": "array"
           },
+          "sends": {
+            "title": "Sends",
+            "type": "integer"
+          },
           "sessions": {
             "items": {
               "$ref": "#/components/schemas/Session"
@@ -1936,7 +1974,8 @@
           "sessions",
           "counts",
           "usage_today",
-          "runs"
+          "runs",
+          "sends"
         ],
         "title": "State",
         "type": "object"
@@ -2223,12 +2262,67 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WakeState": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/WakeTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "title": "WakeState",
+        "type": "object"
+      },
+      "WakeTool": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "listening": {
+            "title": "Listening",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tool": {
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "name",
+          "file",
+          "installed",
+          "error",
+          "listening"
+        ],
+        "title": "WakeTool",
+        "type": "object"
       }
     }
   },
   "info": {
     "title": "Open Bot Police Local API",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3651,7 +3745,7 @@
     },
     "/api/sessions/{session}/send": {
       "post": {
-        "description": "One prompt with every open issue's fix, as the user was shown it, into the session.",
+        "description": "One prompt with the fixes for a session's open issues, as the user was shown it, into the\nsession: for the issues the prompt was made from (`ids`), or every open one.",
         "operationId": "send_session_api_sessions__session__send_post",
         "parameters": [
           {
@@ -4081,6 +4175,53 @@
           }
         },
         "summary": "Vercel Models"
+      }
+    },
+    "/api/wake": {
+      "get": {
+        "description": "The hooks that wait in open sessions, put back first where something took them out of an\nagent's hooks file.",
+        "operationId": "get_wake_api_wake_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WakeState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Wake"
       }
     },
     "/health": {

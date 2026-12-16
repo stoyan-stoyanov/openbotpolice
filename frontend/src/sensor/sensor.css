@@ -352,9 +352,6 @@ body.sensor-resizing {
   gap: 12px;
   margin-bottom: 16px;
 }
-.sensor-page-head:has(.sensor-fix-all) {
-  align-items: flex-start;
-}
 .sensor-large-title {
   min-width: 0;
   flex: 1;
@@ -678,12 +675,36 @@ body.sensor-resizing {
   flex-shrink: 0;
   color: color-mix(in srgb, var(--foreground) 30%, transparent);
 }
-/* An issue under its session in search results: indented, as a tree. */
+/* An issue under its session: indented, as a tree. */
 .sensor-tree-child .sensor-row {
   padding-left: 58px;
 }
 .sensor-list > * + .sensor-tree-child::before {
   left: 98px;
+}
+/* A session at the head of its card of issues: a line like theirs, that opens nothing. */
+.sensor-row.head,
+.sensor-row.head:hover,
+.sensor-row.head:active {
+  background: none;
+}
+/* A session's card: its issues start where its name does, with no hairlines between. */
+.sensor-session .sensor-tree-child .sensor-row {
+  padding-left: 18px;
+}
+.sensor-list.sensor-session > *::before {
+  display: none;
+}
+/* What a session with no issue to list has instead. */
+.sensor-row-note {
+  padding: 14px 16px 14px 18px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+/* A session's card after another's. */
+.sensor-cards {
+  display: grid;
+  gap: 12px;
 }
 /* An issue's or a session's symbol, in its severity's colour, on nothing. */
 .sensor-severity {
@@ -888,8 +909,7 @@ body.sensor-resizing {
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.sensor-issue-page .sensor-finding-details,
-.sensor-issue-page .sensor-send {
+.sensor-issue-page .sensor-finding-details {
   padding-left: 50px;
 }
 .sensor-finding-summary {
@@ -984,59 +1004,10 @@ body.sensor-resizing {
   min-width: 52px;
   text-align: center;
 }
-/* A prompt as it will be sent, before it is: on the issue's page, or for Fix all on the
-   session's, by the button by its title. */
-.sensor-prompt {
-  max-height: 260px;
-  overflow: auto;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.sensor-send h3 {
-  font-size: 16px;
-  font-weight: 650;
-}
-.sensor-send p {
-  margin: 4px 0 12px;
-  color: var(--muted-foreground);
-  font-size: 14px;
-}
-.sensor-send .sensor-prompt {
-  max-height: none;
-  border-radius: 12px;
-  background: var(--card);
-  font-size: 13px;
-}
+/* Fix all, at the head of a session's card. */
 .sensor-fix-all {
-  height: 36px;
+  height: 32px;
   flex-shrink: 0;
-  margin-top: 2px;
-  font-size: 14px;
-}
-.sensor-fix-all-card {
-  margin-bottom: 22px;
-  padding: 18px 20px;
-  border-radius: 18px;
-  background: var(--surface);
-}
-.sensor-fix-all-card .sensor-prompt {
-  max-height: 320px;
-  overflow: auto;
-}
-.sensor-issue-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
-}
-.sensor-issue-actions [data-slot="button"] {
-  height: 34px;
   font-size: 14px;
 }
 

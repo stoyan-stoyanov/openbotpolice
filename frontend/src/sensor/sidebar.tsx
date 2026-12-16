@@ -21,12 +21,7 @@ export function ProjectsNav() {
   const projects = byProject(rows(sessions, findings));
   // The item in view: the project chosen, or the one of the session open.
   const known = useSession(session);
-  const current =
-    page === "project"
-      ? project
-      : (page === "session" || page === "issue") && known
-        ? projectKey(known)
-        : null;
+  const current = page === "project" ? project : page === "issue" && known ? projectKey(known) : null;
   return (
     <>
       <nav className="sensor-side-scroll" aria-label="Projects">

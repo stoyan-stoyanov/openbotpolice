@@ -16,7 +16,6 @@ import { Onboarding } from "@/sensor/onboarding";
 import { OverviewPage } from "@/sensor/overview";
 import { ProjectPage } from "@/sensor/project";
 import { SearchResults } from "@/sensor/search";
-import { SessionPage } from "@/sensor/session";
 import { Settings, SettingsNav } from "@/sensor/settings";
 import { ProjectsNav } from "@/sensor/sidebar";
 import { useClock, useSensor } from "@/sensor/store";
@@ -39,7 +38,7 @@ function run(command: Command) {
   else if (command === "sidebar") useLayout.getState().toggle();
 }
 
-/** The main window's part of the menu bar: going between the overview, projects, sessions and
+/** The main window's part of the menu bar: going between the overview, projects, issues and
  * Settings, and search. ⌘F, ⌘, and ⌘[ work in a browser too. */
 function useMainMenu(ready: boolean) {
   const page = useNav((state) => state.page);
@@ -75,15 +74,17 @@ function useMainMenu(ready: boolean) {
 /** The sessions and issues for the sidebar and the overview, again whenever the engine's state
  * changes. */
 function useBoardLoader() {
-  // Issues change only when the counts do; sessions when one starts, works, is reviewed or renamed,
-  // or its review fails or works again.
+  // Issues change only when the counts do or one is sent to its agent; sessions when one starts,
+  // works, comes to rest, is reviewed or renamed, or its review fails or works again.
   const counts = useSensor((store) => JSON.stringify(store.state?.counts ?? null));
+  const sends = useSensor((store) => store.state?.sends ?? 0);
   const sessions = useSensor((store) =>
     JSON.stringify(
       store.state?.sessions.map((session) => [
         session.id,
         session.working,
         session.reviewing,
+        session.rested,
         session.title,
         session.branch,
         session.error,
@@ -95,7 +96,7 @@ function useBoardLoader() {
       .getState()
       .loadFindings()
       .catch(() => undefined);
-  }, [counts]);
+  }, [counts, sends]);
   useEffect(() => {
     void useBoard
       .getState()
@@ -105,7 +106,7 @@ function useBoardLoader() {
 }
 
 /** A split view, as macOS apps have one: the sidebar on the window's own material, and the content
- * beside it, opaque: the overview, a project's sessions, a session's issues, or one issue. */
+ * beside it, opaque: the overview, a project's sessions with their issues, or one issue. */
 function Main() {
   const page = useNav((state) => state.page);
   const sidebar = useLayout();
@@ -150,8 +151,6 @@ function Main() {
             <OverviewPage />
           ) : page === "project" ? (
             <ProjectPage />
-          ) : page === "session" ? (
-            <SessionPage />
           ) : page === "issue" ? (
             <IssuePage />
           ) : (
@@ -197,7 +196,7 @@ function Shell() {
         if (!id) return useNav.getState().open("home");
         void api
           .finding(id)
-          .then((finding) => useNav.getState().openSession(finding.session, finding.id))
+          .then((finding) => useNav.getState().openIssue(finding.id, finding.session))
           .catch(() => useNav.getState().open("home"));
       }).then((unlisten) => (cancelled ? unlisten() : (stop = unlisten))),
     );

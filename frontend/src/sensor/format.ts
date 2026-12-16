@@ -1,6 +1,7 @@
 import type { Finding, Schemas, Session } from "@/lib/types";
+import type { SentState } from "./board";
 
-const STATUS_LABELS = { open: "", ignored: "Ignored", resolved: "Fixed" } as const;
+const STATUS_LABELS = { ignored: "Ignored", resolved: "Fixed" } as const;
 
 /** How long ago, as the lists say it: "just now", "5 min ago", "3 h ago", then the date. */
 export function timeAgo(iso: string, now = Date.now()): string {
@@ -13,10 +14,12 @@ export function timeAgo(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** Where an issue stands, as its line says it: sent, fixed or ignored; or, while open, when it was
- * found. */
-export function issueState(finding: Finding, now: number, sent = false): string {
-  return sent ? "Sent" : STATUS_LABELS[finding.status] || timeAgo(finding.created_at, now);
+/** Where an issue stands, as its line says it: fixed or ignored; or, while open, sent to its agent,
+ * not fixed by it, or when it was found. */
+export function issueState(finding: Finding, now: number, sent: SentState = "unsent"): string {
+  if (finding.status !== "open") return STATUS_LABELS[finding.status];
+  if (sent === "sent") return "Sent";
+  return sent === "unfixed" ? "Not fixed" : timeAgo(finding.created_at, now);
 }
 
 /** "Claude Code and Codex": names in a sentence. */

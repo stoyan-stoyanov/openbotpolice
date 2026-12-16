@@ -10,8 +10,15 @@ goes once, at most STEERS_PER_NOTE at a time, and only findings made during the 
 stops are held for HELD_PER_TURN findings at most, and STEERS_PER_TURN only ends a runaway. The
 hook fails open: with Sensor closed, slow or unreachable, the agent carries on.
 
-Turning steering on adds `entries()` to the chosen agent's hooks file after the user saw them.
-Turning it off removes exactly those entries. The agent handles any additional trust decision.
+Once the agent has stopped, with all it did reviewed, nothing of its own carries a finding to it,
+so Steering sends one as a prompt of its own, the way Send does (`Steerer.follow`,
+`Engine.send`): a finding that never went to the agent (but for a bug a review found once it had
+stopped, `NOT_ONCE_STOPPED`), and one that did and is still open, which is how a note the agent
+read beside its task and left undone shows. Each finding goes by itself `OWN_SENDS` times at most,
+and after `FOLLOWS_PER_REQUEST` such prompts in a row the session waits for the user.
+
+Turning steering on adds `entries()` to the chosen agent's hooks file. Turning it off removes
+exactly those entries. The agent handles any additional trust decision.
 """
 
 from __future__ import annotations
@@ -20,9 +27,11 @@ import asyncio
 import json
 import os
 import secrets
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .findings import stays_open
 from .times import iso, stamp
 from .transcripts import session_key
 
@@ -54,6 +63,21 @@ STOP_WAIT = 45.0
 # and at a stop, where it may wait for a review.
 TIMEOUT = 5
 STOP_TIMEOUT = int(STOP_WAIT) + 5
+# How long after Steering held a stop the turn counts as going on, whatever the file says yet.
+SENT_ON_SECONDS = 10.0
+# Once the agent has stopped: how long after its last activity a finding is still sent by itself,
+# how many times one finding is, and how many such prompts go to a session in a row before it
+# waits for the user. A finding can be wrong, and an agent that was told twice won't be moved by
+# a third time; a prompt starts a turn, whose review can find something to send again.
+FOLLOW_SECONDS = 900.0
+OWN_SENDS = 2
+FOLLOWS_PER_REQUEST = 3
+# How many of a session's findings are looked at for one such prompt.
+FOLLOW_LOOKED = 50
+# How long a session is left alone after a prompt for it couldn't be sent.
+RETRY_SECONDS = 120.0
+# How much of a prompt tells a turn it opened from one the user did.
+KNOWN_BY = 200
 
 SCRIPT = """#!/bin/sh
 # Sensor's hook for Claude Code and Codex: new findings for the agent while it works.
@@ -136,48 +160,47 @@ def _ours(hook: Any, ours: str) -> bool:
     return isinstance(hook, dict) and hook.get("command") == ours
 
 
-def installed(path: Path, data_dir: Path, agent_id: str) -> bool:
+def has_hooks(path: Path, ours: str, events: tuple[str, ...]) -> bool:
+    """Whether the file holds a hook running `ours` for every one of `events`."""
     try:
         hooks = _read(path).get("hooks", {})
-        ours = command(data_dir, agent_id)
         return all(
             any(
                 _ours(hook, ours)
                 for group in _groups(path, hooks, event)
                 for hook in group.get("hooks") or []
             )
-            for event in EVENTS
+            for event in events
         )
     except (ValueError, OSError):
         return False
 
 
-def install(path: Path, data_dir: Path, agent_id: str) -> None:
+def add_hooks(path: Path, ours: str, added: dict[str, list[dict[str, Any]]]) -> None:
+    """Adds `added` to the file's hooks, an event's only where no hook there runs `ours` yet."""
     config = _read(path)
     hooks = config.setdefault("hooks", {})
-    ours = command(data_dir, agent_id)
-    for event, groups in entries(data_dir, agent_id).items():
+    for event, groups in added.items():
         current = _groups(path, hooks, event)
         there = [hook for group in current for hook in (group.get("hooks") or []) if _ours(hook, ours)]
         if not there:
             hooks[event] = [*current, *groups]
         for hook in there:
-            # Ours from an earlier version: how long the agent waits for it is as it is now.
-            hook["timeout"] = groups[0]["hooks"][0]["timeout"]
+            # Ours from an earlier version: how long the agent waits for it, say, is as it is now.
+            hook.update(groups[0]["hooks"][0])
     _write(path, config)
 
 
-def remove(path: Path, data_dir: Path, agent_id: str) -> None:
-    """Takes out Sensor's hooks, and the lists they leave empty; nothing else changes."""
+def drop_hooks(path: Path, ours: str, events: tuple[str, ...]) -> None:
+    """Takes out the hooks running `ours`, and the lists they leave empty; nothing else changes."""
     if not path.exists():
         return
     config = _read(path)
     hooks = config.get("hooks")
     if not isinstance(hooks, dict):
         return
-    ours = command(data_dir, agent_id)
     removed = False
-    for event in EVENTS:
+    for event in events:
         groups = hooks.get(event)
         if not isinstance(groups, list):
             continue
@@ -200,6 +223,19 @@ def remove(path: Path, data_dir: Path, agent_id: str) -> None:
     if not hooks:
         del config["hooks"]
     _write(path, config)
+
+
+def installed(path: Path, data_dir: Path, agent_id: str) -> bool:
+    return has_hooks(path, command(data_dir, agent_id), EVENTS)
+
+
+def install(path: Path, data_dir: Path, agent_id: str) -> None:
+    add_hooks(path, command(data_dir, agent_id), entries(data_dir, agent_id))
+
+
+def remove(path: Path, data_dir: Path, agent_id: str) -> None:
+    """Takes out Sensor's hooks, and the lists they leave empty; nothing else changes."""
+    drop_hooks(path, command(data_dir, agent_id), EVENTS)
 
 
 def selected(settings: dict[str, Any], agent: Agent) -> bool:
@@ -230,8 +266,9 @@ def state(data_dir: Path, engine: Engine) -> dict[str, Any]:
     }
 
 
-def message(findings: list[dict[str, Any]]) -> str:
-    """What the agent reads: marked as Sensor's, each finding with its evidence."""
+def _parts(findings: list[dict[str, Any]]) -> list[str]:
+    """Each finding as the agent reads it: what, where, and its evidence. One it was sent before
+    says so."""
     parts = []
     for finding in findings:
         evidence = finding["evidence"]
@@ -239,10 +276,29 @@ def message(findings: list[dict[str, Any]]) -> str:
         if evidence.get("line"):
             where = f"{where}:{evidence['line']}"
         quoted = "\n".join(evidence.get("quote") or [])
+        again = "Sent to you before, and still open: " if finding.get("sent") else ""
         parts.append(
-            f"Open Bot Police flagged: {finding['title']} in `{where}`. {finding['summary']}\n\n"
+            f"{again}Open Bot Police flagged: {finding['title']} in `{where}`. {finding['summary']}\n\n"
             f"Evidence:\n```\n{quoted}\n```"
         )
+    return parts
+
+
+def follow_message(findings: list[dict[str, Any]]) -> str:
+    """What the agent reads once it has stopped: a prompt of its own, so with nothing to carry
+    on with after. As in `message`, it is asked to judge each finding and keep the fix small."""
+    return (
+        "Open Bot Police, the second model reviewing this session for the user, flagged this in the work "
+        "you finished. It can be wrong.\n\n" + "\n\n".join(_parts(findings)) + "\n\nCheck each against "
+        "the request and the code: where it names an input, run that input first. If it's right, make "
+        "the smallest fix that covers every case it names and say what you changed; if it's wrong, or "
+        "more than was asked, say why in a line. No tests or checks beyond what the fix needs."
+    )
+
+
+def message(findings: list[dict[str, Any]]) -> str:
+    """What the agent reads: marked as Sensor's, each finding with its evidence."""
+    parts = _parts(findings)
     # A finding can be wrong, and an agent told only to fix it does what it says and then checks
     # everything again: so it is asked to judge it, keep the fix small, and go on. A finding of the
     # checklist names the inputs that go wrong: running one says at once whether it is right, and
@@ -284,12 +340,86 @@ class Steerer:
         self.waiting: set[str] = set()
         # How many findings each session's stops were held for, in the turn that began then.
         self.held: dict[str, tuple[str, int]] = {}
+        # When a stop of each session was last held (by the loop's clock): its turn goes on, which
+        # the session's file says only a moment later.
+        self.sent_on: dict[str, float] = {}
+        # The prompts Steering sent each session by itself since its user last sent it a request:
+        # how each begins, by which the turn it opened is known.
+        self.follows: dict[str, list[str]] = {}
+        # When a session may next be sent one, after a prompt for it couldn't be (the loop's clock).
+        self.retry: dict[str, float] = {}
 
     def reset(self) -> None:
         self.stops.clear()
         self.late.clear()
         self.waiting.clear()
         self.held.clear()
+        self.sent_on.clear()
+        self.follows.clear()
+        self.retry.clear()
+
+    def sent_back(self, session: str) -> bool:
+        """Whether a stop of the session was held a moment ago: its agent is at work again."""
+        held = self.sent_on.get(session)
+        return held is not None and time.monotonic() - held < SENT_ON_SECONDS
+
+    # Once the agent has stopped ------------------------------------------------------------
+
+    def _followed(self, session: str, main: Stream) -> int:
+        """How many prompts Steering sent the session in a row: none, once a turn the user opened
+        came after them."""
+        sent = self.follows.get(session)
+        if not sent:
+            return 0
+        opened = main.ctx.opened[0].strip() if main.ctx.opened else ""
+        if not any(opened.startswith(prompt) for prompt in sent):
+            del self.follows[session]
+            return 0
+        return len(sent)
+
+    async def follow(self) -> None:
+        """Steering for the sessions whose agent has stopped: a prompt of its own with the
+        findings that never went to it, and those that did and are still open. Only findings
+        made or sent since Sensor started, in a session that stopped lately: what a session was
+        left with before isn't acted on later, when nobody expects it."""
+        settings = self.engine.settings()
+        if not settings["enabled"] or not settings["steer"]:
+            return
+        since = iso(self.engine.started)
+        now = time.time()
+        unsettled: set[str] | None = None
+        for session in self.engine.store.followable(since):
+            if self.retry.get(session, 0.0) > time.monotonic():
+                continue
+            row = self.engine.store.session(session)
+            agent = self.engine.agents.get(row["source"]) if row else None
+            if not row or not agent or not selected(settings, agent) or agent.id not in settings["sources"]:
+                continue
+            unsettled = self.engine.unsettled() if unsettled is None else unsettled
+            rested = self.engine.rested(session, row, unsettled)
+            main = self.engine.main_stream(session)
+            if not rested or main is None or now - stamp(rested) > FOLLOW_SECONDS:
+                continue
+            if self._followed(session, main) >= FOLLOWS_PER_REQUEST:
+                continue
+            due = self.engine.store.to_follow(
+                session, since, rested, self._severities(), NOT_ONCE_STOPPED, OWN_SENDS, FOLLOW_LOOKED
+            )
+            # Sent and still open says it wasn't fixed only where a fix closes the finding. One
+            # that only the user settles stays open whatever the agent did, so it goes once.
+            found = [f for f in due if not (f["sent"] and stays_open(f))][:STEERS_PER_NOTE]
+            if not found:
+                continue
+            prompt = follow_message(found)
+            outcome = await self.engine.send(
+                session, prompt, [finding["id"] for finding in found], row["project"], own=True
+            )
+            if outcome["status"] == "failed":
+                self.retry[session] = time.monotonic() + RETRY_SECONDS
+            else:
+                self.follows.setdefault(session, []).append(prompt[:KNOWN_BY].strip())
+            # What is sent changes what is unsettled: looked at again for the next session.
+            unsettled = None
 
     def is_waiting(self, session: str) -> bool:
         return session in self.waiting
@@ -356,6 +486,7 @@ class Steerer:
         )
         if event == STOP and found:
             self.held[main.session] = (main.ctx.turn_at, held + len(found))
+            self.sent_on[main.session] = time.monotonic()
             # Sent back to work: what it does now is reviewed as work in progress, and an end of
             # the turn read before this answer, not yet under review, wasn't one.
             self.stops.pop(main.session, None)

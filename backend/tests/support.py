@@ -21,6 +21,7 @@ from sensor import engine as engine_module
 from sensor import folders
 from sensor.agents import AGENTS
 from sensor.engine import Engine
+from sensor.handoff import Handoff
 from sensor.providers.openai_chat import review_thread_id
 from sensor.review import DEFAULT_CATEGORIES
 from sensor.store import Store
@@ -120,7 +121,22 @@ class World:
         self.store.set_setting(
             "sensor", {"onboarded": True, "model": MODEL, "categories": list(DEFAULT_CATEGORIES)}
         )
-        self.engine = Engine(self.store, Gateway(model), {"claude": self.claude, "codex": self.codex})
+        self.engine = self._engine()
+
+    def _engine(self) -> Engine:
+        folders = {"claude": self.claude, "codex": self.codex}
+        return Engine(self.store, Gateway(self.model), folders, Handoff(self.root / "data" / "runs"))
+
+    def claude_open(self, *sessions: str) -> None:
+        """Claude Code's records of its running processes, as `no_real_homes` places them: these
+        sessions are open (in this process, which is running), and no others."""
+        records = self.root / "no-claude" / "sessions"
+        records.mkdir(parents=True, exist_ok=True)
+        for old in records.glob("*.json"):
+            old.unlink()
+        for number, session in enumerate(sessions):
+            record = {"pid": os.getpid(), "sessionId": session, "status": "idle"}
+            (records / f"{os.getpid()}-{number}.json").write_text(json.dumps(record))
 
     def claude_file(self, session: str = "s1", helper: str | None = None) -> Path:
         folder = self.claude / self.project.replace("/", "-")
@@ -151,7 +167,7 @@ class World:
         when one is given."""
         if model is not None:
             self.model = model
-        self.engine = Engine(self.store, Gateway(self.model), {"claude": self.claude, "codex": self.codex})
+        self.engine = self._engine()
         return self.engine
 
     async def settle(self) -> None:

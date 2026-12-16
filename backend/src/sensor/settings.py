@@ -25,7 +25,8 @@ DEFAULTS: dict[str, Any] = {
     # Minimum severity shown, counted, notified and steered; lower ones are kept in the store.
     "min_severity": "medium",
     # New findings at or above min_severity (medium/high) go to the agent while it works, through
-    # its hooks. Only `PUT /api/steer` changes it, as it adds or removes the hooks.
+    # its hooks, and once it has stopped as a prompt of their own. Only `PUT /api/steer` changes
+    # it, as it adds or removes the hooks.
     "steer": False,
     # A second look for bugs while the agent works: what its change meets in the project, each
     # checked on its own (`checklist.py`). Several calls for each of a turn's changes.
@@ -45,4 +46,5 @@ def clean(stored: Any, agents: list[str]) -> dict[str, Any]:
     settings["categories"] = [c for c in settings["categories"] if c in CATEGORIES]
     sources = settings["sources"] if isinstance(settings["sources"], list) else agents
     settings["sources"] = [s for s in sources if s in agents]
+    settings.pop("wake_sources", None)
     return settings

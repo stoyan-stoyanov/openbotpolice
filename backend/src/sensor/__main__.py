@@ -89,7 +89,8 @@ def main() -> None:
         from sensor.fixture import FixtureGateway
 
         models = FixtureGateway()
-    app = create_app(args.data_dir, token=args.token, models=models, port=args.port)
+    # The fixture's run is nobody's own: it leaves the agents' hooks files alone.
+    app = create_app(args.data_dir, token=args.token, models=models, port=args.port, install=not args.fixture)
     uvicorn.run(
         app,
         host=args.host,

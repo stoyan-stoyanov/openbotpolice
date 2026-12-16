@@ -9,7 +9,7 @@ import httpx
 import pytest
 from support import FINDING, SWALLOW_FINDING, api, claude_turn
 
-from sensor import folders, handoff
+from sensor import folders, handoff, wake
 from sensor.main import create_app
 from sensor.notifications import pending
 
@@ -213,9 +213,16 @@ async def test_api_lists_ignores_and_notifies(world, monkeypatch):
             return {"status": "started", "detail": "ok"}
 
         monkeypatch.setattr(handoff, "send", send)
+        # Claude Code has the session open nowhere.
+        w.claude_open()
+        assert listed["sent"] is None and state["sends"] == 0
         reply = await client.post("/api/sessions/claude:s1/send", json={"prompt": "Fix both"})
         assert reply.json()["status"] == "started"
-        assert sent == [("s1", str(w.project), "Fix both")]
+        # Marked as sent from Open Bot Police by the user: the session's file says whose words.
+        assert sent == [("s1", str(w.project), f"{wake.LEAD}\n\nFix both")]
+        # The issue says it went to the agent, and the lists know to load again.
+        [listed] = (await client.get("/api/findings", params={"status": "open"})).json()
+        assert listed["sent"] and (await client.get("/api/state")).json()["sends"] == 1
         assert (await client.post("/api/sessions/claude:nope/send", json={"prompt": "x"})).status_code == 404
         ignored = (await client.post(f"/api/findings/{listed['id']}/ignore")).json()
         assert ignored["status"] == "ignored"

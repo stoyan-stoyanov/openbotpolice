@@ -43,9 +43,10 @@ export function ordered(findings: Finding[]): Finding[] {
   return [...open.sort((a, b) => worstFirst(a, b) || newestFirst(a, b)), ...settled.sort(newestFirst)];
 }
 
-/** After `done`, the next open issue that still waits on the user, or none. */
-export function nextWaiting(list: Finding[], handled: Set<string>, done: string): Finding | undefined {
-  const left = list.filter((item) => item.status === "open" && !handled.has(item.id) && item.id !== done);
+/** After `done`, the next open issue that still waits on the user (`sent`: the ones that wait on
+ * their agent instead), or none. */
+export function nextWaiting(list: Finding[], sent: Set<string>, done: string): Finding | undefined {
+  const left = list.filter((item) => item.status === "open" && !sent.has(item.id) && item.id !== done);
   const at = list.findIndex((item) => item.id === done);
   return left.find((item) => list.indexOf(item) > at) ?? left[0];
 }

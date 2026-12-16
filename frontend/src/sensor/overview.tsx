@@ -4,11 +4,11 @@ import { cost, placeName, projectTitle } from "./format";
 import { byProject, rows } from "./grouping";
 import { useNav } from "./nav";
 import { AgentTag, Tile } from "./parts";
-import { SessionRow } from "./rows";
+import { SessionIssues } from "./rows";
 import { useSensor } from "./store";
 
 /** Today's figures, then the sessions with open issues, by project and agent, in the sidebar's
- * order. */
+ * order, each with its open issues under it: an issue opens at a click. */
 export function OverviewPage() {
   const state = useSensor((store) => store.state);
   const save = useSensor((store) => store.save);
@@ -71,9 +71,9 @@ export function OverviewPage() {
                 </button>
                 <span className="sensor-section-note">{project.open} open</span>
               </h2>
-              <div className="sensor-list" role="list">
+              <div className="sensor-cards">
                 {project.rows.map((row) => (
-                  <SessionRow key={row.session.id} row={row} />
+                  <SessionIssues key={row.session.id} session={row.session} issues={row.open} />
                 ))}
               </div>
             </section>

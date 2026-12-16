@@ -17,7 +17,10 @@ from support import (
     codex_turn,
 )
 
+from sensor import wake
 from sensor.engine import Engine
+from sensor.stream import Stream
+from sensor.transcripts import with_sent
 
 
 async def test_a_diff_pending_at_a_restart_keeps_its_folder(world):
@@ -41,6 +44,31 @@ async def test_a_diff_pending_at_a_restart_keeps_its_folder(world):
     [finding] = w.store.findings(every=True)
     assert finding["evidence"]["file"] == f"{tree}/importer.py"
     assert finding["status"] == "open"
+
+
+async def test_a_prompt_sensor_sent_is_still_its_own_after_a_restart(world):
+    """The prompt that opened a turn waits to be reviewed with the turn's work: read again after a
+    restart, it adds to what the user asked as before. A row saved without the mark still loads."""
+    w = world()
+    path = w.claude_file()
+    w.write(path, claude_turn(w.project, "Skip bad rows"))
+    await w.settle()
+    w.write(path, claude_turn(w.project, wake.message(["Count them too"], own=True), start=20)[:1])
+    await w.engine.poll()
+    saved = w.engine.streams[str(path)].row()
+    assert saved["pending"][0][:2] == ["request", "Count them too"] and saved["pending"][0][-1] == "own"
+    older = Stream.from_row({**saved, "pending": [item[:5] for item in saved["pending"]]}, 0.0)
+    assert older.pending[0].sent == ""
+    w.restart(ScriptedModel([]))
+    restored = w.engine.streams[str(path)]
+    assert restored.pending[0].sent == "own"
+    assert restored.ctx.request == with_sent("Skip bad rows", "Count them too", "own")
+    w.write(path, claude_turn(w.project, "", start=20)[1:])
+    await w.settle()
+    assert (
+        "## Request\nSkip bad rows\n\nThen sent to the agent from Open Bot Police by itself"
+        in w.model.seen[-1]
+    )
 
 
 async def test_a_restart_keeps_the_latest_request_for_helpers(world):

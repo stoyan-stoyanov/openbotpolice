@@ -1,13 +1,12 @@
 """Sending a fix prompt into the session a finding came from.
 
-Only when the user asks, with the prompt they were shown, and where they'll see it work. Each agent
-says how it takes a prompt (`Agent.send`, given a `Send`); what every agent shares is here: one send
-into a session at a time, the turns Sensor started without a window and how they ended, and what
-they inherit.
+When the user asks (Send, Fix all) or Steering sends by itself, and where they'll see it work. Each
+agent says how it takes a prompt (`Agent.send`, given a `Send`); what every agent shares is here:
+one send into a session at a time, the turns Sensor started without a window and how they ended,
+and what they inherit.
 
-Every send ends one of four ways (`Outcome`): `started` (a turn began in the session), `queued` (the
-agent runs it next), `copy` (nothing sent; the interface copies the prompt to paste), or `failed`,
-with why.
+Every send ends one of three ways (`Outcome`): `started` (a turn began in the session), `queued`
+(the agent runs it next), or `failed`, with why. Nothing is ever handed back to be pasted.
 """
 
 from __future__ import annotations
@@ -83,7 +82,7 @@ def environment() -> dict[str, str]:
 
 
 class Outcome(TypedDict):
-    status: Literal["started", "queued", "copy", "failed"]
+    status: Literal["started", "queued", "failed"]
     detail: str
 
 
@@ -95,11 +94,6 @@ def started(detail: str) -> Outcome:
 def queued(detail: str) -> Outcome:
     """The agent runs the prompt in the session next."""
     return {"status": "queued", "detail": detail}
-
-
-def copy(detail: str) -> Outcome:
-    """Nothing sent: the interface copies the prompt."""
-    return {"status": "copy", "detail": detail}
 
 
 def failed(detail: str) -> Outcome:
@@ -147,6 +141,17 @@ class Runs:
             run = self._runs.get(session)
             return bool(run and run["status"] == "running")
 
+    def active(self) -> set[str]:
+        """The sessions with a run going on."""
+        with self._lock:
+            return {session for session, run in self._runs.items() if run["status"] == "running"}
+
+    def last(self, session: str) -> dict[str, Any] | None:
+        """The session's latest run, while it's kept."""
+        with self._lock:
+            run = self._runs.get(session)
+            return dict(run) if run else None
+
     def recent(self, now: float | None = None) -> list[dict[str, Any]]:
         """The runs going on, and those that ended in the last hour."""
         now = now or time.time()
@@ -174,6 +179,9 @@ class Send:
     entrypoint: str
     logs: Path
     runs: Runs
+    # What the session's agent may do, as its adapter read it (`Context.access`): a turn run
+    # without a window gets no more.
+    access: str = ""
 
     @property
     def key(self) -> str:
@@ -195,6 +203,7 @@ def send(
     entrypoint: str,
     logs: Path,
     runs: Runs,
+    access: str = "",
 ) -> Outcome:
     """The prompt, into the session, as its agent takes one. Waits on the processes it runs."""
     if not SESSION_ID.match(session_id):
@@ -202,7 +211,7 @@ def send(
     # The turn Sensor started is still going: a second at once would edit the same files.
     if runs.running(session_key(agent.id, session_id)):
         active = True
-    return agent.send(Send(agent, session_id, folder, prompt, active, entrypoint, logs, runs))
+    return agent.send(Send(agent, session_id, folder, prompt, active, entrypoint, logs, runs, access))
 
 
 class Handoff:
@@ -217,7 +226,15 @@ class Handoff:
         prune_logs(logs)
 
     async def send(
-        self, agent: Agent, session_id: str, folder: str, prompt: str, *, active: bool, entrypoint: str
+        self,
+        agent: Agent,
+        session_id: str,
+        folder: str,
+        prompt: str,
+        *,
+        active: bool,
+        entrypoint: str,
+        access: str = "",
     ) -> Outcome:
         async with self._sending[session_key(agent.id, session_id)]:
             # Starting the agent waits on a process: off the loop.
@@ -231,6 +248,7 @@ class Handoff:
                 entrypoint=entrypoint,
                 logs=self.logs,
                 runs=self.runs,
+                access=access,
             )
 
 

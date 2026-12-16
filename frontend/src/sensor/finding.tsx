@@ -1,4 +1,4 @@
-import { Check, CircleAlert, ClipboardCopy, Ellipsis, Info, Send, TriangleAlert } from "lucide-react";
+import { Check, CircleAlert, Ellipsis, Info, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -38,8 +38,8 @@ export function IssueIcon({ finding }: { finding: Finding }) {
   );
 }
 
-/** Copy as Markdown and the fix prompt, out of the way of the one thing to do. */
-export function More({ onPrompt, onMarkdown }: { onPrompt: () => void; onMarkdown: () => void }) {
+/** Copy as Markdown, to share an issue, out of the way of the one thing to do. */
+export function More({ onMarkdown }: { onMarkdown: () => void }) {
   const [open, setOpen] = useState(false);
   const item = (label: string, run: () => void) => (
     <button
@@ -61,7 +61,6 @@ export function More({ onPrompt, onMarkdown }: { onPrompt: () => void; onMarkdow
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" side="top" className="w-52 p-1">
-        {item("Copy fix prompt", onPrompt)}
         {item("Copy as Markdown", onMarkdown)}
       </PopoverContent>
     </Popover>
@@ -94,43 +93,5 @@ export function Details({ finding }: { finding: Finding }) {
         )}
       </div>
     </article>
-  );
-}
-
-/** A prompt as it will be sent, before it is. */
-export function SendPreview({ title, prompt }: { title: string; prompt: string }) {
-  return (
-    <section className="sensor-send" aria-label={title}>
-      <h3>{title}</h3>
-      <p>This goes to the session it came from, as a new message, with that session's own permissions.</p>
-      <pre className="sensor-prompt">{prompt}</pre>
-    </section>
-  );
-}
-
-/** The buttons under a prompt shown before it goes: back out, copy it instead, or send it. */
-export function SendButtons({
-  busy,
-  onCancel,
-  onCopy,
-  onSend,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onCopy: () => void;
-  onSend: () => void;
-}) {
-  return (
-    <>
-      <Button variant="ghost" className="sensor-fill-button px-4" onClick={onCancel}>
-        Cancel
-      </Button>
-      <Button variant="ghost" className="sensor-fill-button px-4" onClick={onCopy}>
-        <ClipboardCopy /> Copy instead
-      </Button>
-      <Button className="sensor-primary px-5" disabled={busy} onClick={onSend} autoFocus>
-        <Send /> Send
-      </Button>
-    </>
   );
 }

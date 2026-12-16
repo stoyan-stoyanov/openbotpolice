@@ -408,6 +408,82 @@ def test_a_message_added_while_the_agent_works_is_marked_in_the_request():
     assert ctx.request == f"Fix the importer{ADDED}\n- Keep the old flag"
 
 
+def test_a_prompt_sensor_sent_adds_to_the_request_and_isnt_one():
+    """Taken for the request, the prompt's own "no tests or checks beyond what the fix needs" was
+    held against an agent that went back to what the user had asked."""
+    from sensor.transcripts import ADDED, SENT, end_turn, first_asked, open_turn, with_sent
+
+    prompt = "Open Bot Police flagged: the check was loosened. No tests beyond what the fix needs."
+    ctx = Context()
+    open_turn(ctx, "Fix the importer", "t1")
+    end_turn(ctx, "t2")
+    event = open_turn(ctx, prompt, "t3", "own")
+    # It starts a turn like any message, and says whose words it is.
+    assert (event.kind, event.text, event.sent) == ("request", prompt, "own")
+    assert ctx.turn_open and ctx.turn_at == "t3" and ctx.opened == [prompt]
+    # The request is still the user's, with the prompt after it; it isn't one of the session's.
+    assert ctx.request == with_sent("Fix the importer", prompt, "own")
+    assert ctx.request.startswith(f"Fix the importer{SENT} by itself") and ctx.request.endswith(prompt)
+    assert first_asked(ctx.request) == "Fix the importer"
+    assert ctx.requests == [["t1", "Fix the importer"]] and ctx.opening == "Fix the importer"
+    # What the user adds while the agent works on it goes with their own words.
+    open_turn(ctx, "Keep the old flag", "t4")
+    asked = f"Fix the importer{ADDED}\n- Keep the old flag"
+    assert ctx.request == with_sent(asked, prompt, "own") and first_asked(ctx.request) == "Fix the importer"
+    # The next prompt takes the last one's place, and one the user sent says so.
+    end_turn(ctx, "t5")
+    open_turn(ctx, "Fix both", "t6", "user")
+    assert ctx.request == with_sent(asked, "Fix both", "user") and prompt not in ctx.request
+    assert f"{SENT} by the user" in ctx.request
+    # The user's next request is the request.
+    end_turn(ctx, "t7")
+    open_turn(ctx, "Now the exporter", "t8")
+    assert ctx.request == "Now the exporter" and [text for _, text in ctx.requests][-1] == "Now the exporter"
+    # A prompt is all there is of a session first seen with it: it names nothing.
+    late = Context()
+    open_turn(late, prompt, "t1", "own")
+    assert late.opening == "" and late.requests == [] and first_asked(late.request) == ""
+
+
+def test_a_prompt_sent_to_a_closed_session_is_told_from_the_users_own_message():
+    """A closed session takes a prompt as an ordinary user message (`claude --resume`, `codex exec
+    resume`, `codex queue`): marked, so the session's file says who sent it."""
+    from sensor import wake
+
+    prompt = "Open Bot Police flagged: the check was loosened in `tests/test_eval.py:2`."
+    for by, lead in (("user", wake.LEAD), ("own", wake.OWN_LEAD)):
+        given = wake.message([prompt], own=by == "own")
+        assert given == f"{lead}\n\n{prompt}" and wake.sender(given, first=True) == by
+        claude = {
+            "cwd": CWD,
+            "sessionId": "s1",
+            "type": "user",
+            "timestamp": at(),
+            "message": {"role": "user", "content": given},
+        }
+        blocks = {**claude, "message": {"role": "user", "content": [{"type": "text", "text": given}]}}
+        codex = {
+            "timestamp": at(),
+            "type": "event_msg",
+            "payload": {"type": "user_message", "message": given},
+        }
+        for agent, line in ((ClaudeCode, claude), (ClaudeCode, blocks), (Codex, codex)):
+            ctx = Context()
+            [event] = agent.parse_lines([json.dumps(line)], ctx)
+            assert (event.kind, event.text, event.sent) == ("request", prompt, by)
+            assert ctx.opened == [prompt] and ctx.requests == [] and ctx.opening == ""
+    # Codex writes a message twice, as an event and as an item: once is enough.
+    ctx = Context()
+    codex = {"timestamp": at(), "type": "event_msg", "payload": {"type": "user_message", "message": given}}
+    assert len(Codex.parse_lines([json.dumps(codex), json.dumps(codex)], ctx)) == 1
+    # The same words further into what the user typed are the user's.
+    quoted = f"Why did it say '{wake.OWN_LEAD}'?"
+    assert wake.sender(quoted, first=True) == "" and wake.sender(quoted) == "own"
+    typed = {**claude, "message": {"role": "user", "content": quoted}}
+    [event] = ClaudeCode.parse_lines([json.dumps(typed)], ctx := Context())
+    assert (event.text, event.sent) == (quoted, "") and ctx.request == quoted
+
+
 def test_a_queued_message_is_its_own_even_when_the_request_contains_it():
     base = {"cwd": "/work/a", "sessionId": "s1"}
     lines = [

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .. import handoff, steer
+from .. import handoff, steer, wake
 from ..files import Found, read_lines
 from ..folders import git_repository
 from ..transcripts import (
@@ -62,6 +62,14 @@ def asked(ctx: Context, text: str) -> bool:
     turn already holds, which Codex writes twice (as an event, then as an item) and a poll can read
     on either side of the switch."""
     return bool(text) and not WRAPPED.fullmatch(text) and not (ctx.turn_open and text in ctx.opened)
+
+
+def message(ctx: Context, text: str, at: str) -> list[Event]:
+    """A user message as the turn it opens or adds to. A prompt Sensor sent arrives as one,
+    marked (`Engine.resume`): it says so, and adds to what the user asked."""
+    by = wake.sender(text, first=True)
+    text = wake.sent_text(text) if by else text
+    return [open_turn(ctx, text, at, by)] if asked(ctx, text) else []
 
 
 def command_text(command: Any) -> str:
@@ -135,8 +143,7 @@ def access(context: dict[str, Any]) -> str:
 def item_events(item: dict[str, Any], ctx: Context, at: str) -> list[Event]:
     kind, call = item.get("type"), item.get("id")
     if kind == "UserMessage":
-        text = text_of(item.get("content")).strip()
-        return [open_turn(ctx, text, at)] if asked(ctx, text) else []
+        return message(ctx, text_of(item.get("content")).strip(), at)
     if kind == "AgentMessage":
         text = text_of(item.get("content")).strip()
         return [Event("said", text, at=at)] if text else []
@@ -280,8 +287,7 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         if ctx.items:
             return []
         if event == "user_message":
-            text = str(payload.get("message") or "").strip()
-            return [open_turn(ctx, text, at)] if asked(ctx, text) else []
+            return message(ctx, str(payload.get("message") or "").strip(), at)
         if event == "agent_message" and str(payload.get("message") or "").strip():
             return [Event("said", str(payload["message"]), at=at)]
         return []
@@ -377,6 +383,16 @@ def queue(command: str, thread: str, prompt: str) -> str | None:
         reason = (done.stderr or done.stdout).strip().splitlines()
         return f"Codex couldn't queue it: {reason[-1] if reason else f'exit code {done.returncode}'}"
     return None
+
+
+def resume_sandbox(access: str) -> list[str]:
+    """The sandbox for a turn run without a window, from the thread's own. Without one such a run
+    can only read, whatever the thread could do: it ends well, having fixed nothing. A thread
+    that could write to its folder keeps that; one that could write anywhere gets no more than
+    its folder with nobody there to watch. (`codex exec resume` takes a sandbox only this way.)"""
+    if "Sandbox: workspace-write" in access or "Sandbox: danger-full-access" in access:
+        return ["-c", 'sandbox_mode="workspace-write"']
+    return []
 
 
 class Codex(Agent):
@@ -480,7 +496,7 @@ class Codex(Agent):
     def send(self, send: handoff.Send) -> handoff.Outcome:
         command = handoff.executable("codex")
         if not command:
-            return handoff.copy("Sensor couldn't find Codex's command, so the prompt was copied.")
+            return handoff.failed("Codex isn't installed here, so there's nothing to send to.")
         thread = send.session_id
         # A thread the app started, or one the app has open now, whoever started it, is the app's.
         writing = holders(thread)
@@ -504,8 +520,8 @@ class Codex(Agent):
                 return handoff.failed(reason)
             return handoff.queued("Queued: Codex sends it in that session next.")
         if not Path(send.folder).is_dir():
-            return handoff.copy("The session's folder is gone, so the prompt was copied.")
-        return send.start([command, "exec", "resume", thread, "-"])
+            return handoff.failed("Session missing: its folder is gone.")
+        return send.start([command, "exec", "resume", *resume_sandbox(send.access), thread, "-"])
 
     @classmethod
     def hook_answer(cls, event: str, text: str) -> dict[str, Any]:

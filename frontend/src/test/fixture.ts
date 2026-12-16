@@ -36,6 +36,8 @@ export const session = (id: string, fields: Partial<Session> = {}): Session => (
   last_activity: iso(0),
   working: false,
   reviewing: false,
+  listening: false,
+  rested: null,
   open: 0,
   error: null,
   ...fields,
@@ -57,6 +59,7 @@ export const finding = (id: string, on: string, title: string, fields: Partial<F
   request: "",
   model: "m",
   status: "open",
+  sent: null,
   created_at: iso(0),
   updated_at: iso(0),
   ...fields,
@@ -100,6 +103,7 @@ export const project = (path: string, repo: string, fields: Partial<Project> = {
 export const state = (fields: Partial<SensorState> = {}): SensorState => ({
   counts: {},
   runs: [],
+  sends: 0,
   sessions: [],
   settings,
   agents: [
@@ -109,7 +113,6 @@ export const state = (fields: Partial<SensorState> = {}): SensorState => ({
       tag: "Claude",
       folder: "/x/.claude/projects",
       found: true,
-      copies_in_use: true,
       steerable: true,
     },
     {
@@ -118,7 +121,6 @@ export const state = (fields: Partial<SensorState> = {}): SensorState => ({
       tag: "Codex",
       folder: "/x/.codex/sessions",
       found: true,
-      copies_in_use: false,
       steerable: true,
     },
   ],

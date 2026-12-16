@@ -58,9 +58,10 @@ class SendRequest(BaseModel):
 
 
 class SendAllRequest(BaseModel):
-    """Every open issue of a session in one prompt."""
+    """A session's open issues in one prompt: the ones it was made from, or every one."""
 
     prompt: str = Field(min_length=1, max_length=60_000)
+    ids: list[str] = Field(default_factory=list, max_length=500)
 
 
 class ProjectUpdate(BaseModel):
@@ -147,6 +148,9 @@ class Finding(TypedDict):
     status: Status
     created_at: str
     updated_at: str
+    # When a prompt with it last went to its agent: Send, Fix all, or Steering. Still open once
+    # its session has `rested` since, it wasn't fixed.
+    sent: str | None
 
 
 class Session(TypedDict):
@@ -161,6 +165,11 @@ class Session(TypedDict):
     last_activity: str
     working: bool
     reviewing: bool
+    # A prompt sent now reaches the session where it's open: Sensor's hook is waiting in it.
+    listening: bool
+    # Since when its agent has been at rest with all it did reviewed and nothing on its way to it;
+    # null until then.
+    rested: str | None
     open: int
     error: str | None
 
@@ -173,8 +182,6 @@ class AgentInfo(TypedDict):
     tag: str
     folder: str
     found: bool
-    # A session in use gets the prompt copied instead of sent.
-    copies_in_use: bool
     # Steering can add Sensor's hooks to it.
     steerable: bool
 
@@ -207,11 +214,28 @@ class SteerState(TypedDict):
     tools: list[SteerTool]
 
 
-class SendResult(TypedDict):
-    """started: a turn began in the session; queued: the agent runs it next; copy: nothing sent,
-    the prompt is to be pasted; failed: why not. `handoff.Outcome`."""
+class WakeTool(TypedDict):
+    # The agent, by id and name.
+    tool: Source
+    name: str
+    # Its hooks file, whether the hooks that wait in its open sessions are in it, and why not when
+    # they couldn't be added.
+    file: str
+    installed: bool
+    error: str
+    # How many of its open sessions have a hook waiting for a prompt now.
+    listening: int
 
-    status: Literal["started", "queued", "copy", "failed"]
+
+class WakeState(TypedDict):
+    tools: list[WakeTool]
+
+
+class SendResult(TypedDict):
+    """started: a turn began in the session; queued: the agent runs it next, or as soon as the
+    session can take it; failed: why not. `handoff.Outcome`."""
+
+    status: Literal["started", "queued", "failed"]
     detail: str
 
 
@@ -260,12 +284,14 @@ class Analytics(TypedDict):
 
 
 class Run(TypedDict):
-    """A turn Sensor started in a session without a window, until an hour after it ends."""
+    """A turn Sensor started in a session without a window, or a prompt waiting for an open
+    session's turn to end, until an hour after it ends. A prompt is `queued`, then `sent` (the
+    session took it) or `unsent` (it closed first)."""
 
     session: str
     agent: str
-    status: Literal["running", "done", "failed"]
-    # Why it stopped, when it failed.
+    status: Literal["running", "done", "failed", "queued", "sent", "unsent"]
+    # Why it stopped, when it failed; why not, when it wasn't sent.
     detail: str
     started_at: str
     ended_at: str | None
@@ -278,6 +304,8 @@ class State(TypedDict):
     counts: dict[str, int]
     usage_today: Usage
     runs: list[Run]
+    # Changes whenever a finding is sent to its agent: the lists of findings are loaded again.
+    sends: int
 
 
 class TrayStatus(TypedDict):

@@ -1,5 +1,5 @@
 """What the app shows and what the user sets: the state, sessions, analytics, the menu bar's status,
-settings, Steering, projects and Reset.
+settings, Steering, sending to open sessions, projects and Reset.
 
 The routes that read or change the engine's streams and reviews are async: they run on the event
 loop, as the engine does, never beside it in a worker thread.
@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .. import notifications
+from .. import notifications, wake
 from .. import schemas as api
 from .. import steer as steering
 from ..agents import repository
@@ -36,7 +36,8 @@ async def state(services: ServicesDep) -> dict[str, Any]:
         "sessions": engine.sessions(),
         "counts": store.counts(),
         "usage_today": store.usage_since(iso(midnight)),
-        "runs": services.handoff.runs.recent(),
+        "runs": [*services.handoff.runs.recent(), *engine.waker.recent()],
+        "sends": store.sends(),
     }
 
 
@@ -106,7 +107,10 @@ async def put_settings(payload: api.SettingsUpdate, services: ServicesDep) -> di
     settings["steer"] = current["steer"]
     if "steer_sources" in current:
         settings["steer_sources"] = current["steer_sources"]
-    return engine.save_settings(settings)
+    saved = engine.save_settings(settings)
+    # The hooks that wait in open sessions follow what's watched.
+    services.sync_hooks()
+    return saved
 
 
 @router.get("/api/steer", response_model=api.SteerState)
@@ -141,6 +145,14 @@ async def put_steer(payload: api.SteerUpdate, services: ServicesDep) -> dict[str
     engine.steerer.received.pop(agent.id, None)
     engine.save_settings({**settings, "steer": bool(selected), "steer_sources": sorted(selected)})
     return steering.state(services.data_dir, engine)
+
+
+@router.get("/api/wake", response_model=api.WakeState)
+async def get_wake(services: ServicesDep) -> dict[str, Any]:
+    """The hooks that wait in open sessions, put back first where something took them out of an
+    agent's hooks file."""
+    services.sync_hooks()
+    return wake.state(services.data_dir, services.engine)
 
 
 def _projects(services: Services) -> list[dict[str, Any]]:

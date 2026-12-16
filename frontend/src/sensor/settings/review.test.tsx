@@ -2,10 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { settings, state } from "@/test/fixture";
-import { ReviewSection, Steering } from "./review";
+import { OpenSessions, ReviewSection, Steering } from "./review";
 import { useSensor } from "../store";
 
-const adds = '{\n  "hooks": {\n    "Stop": []\n  }\n}';
 const off = {
   enabled: false,
   tools: [
@@ -17,7 +16,7 @@ const off = {
       enabled: false,
       approval: "",
       received: [],
-      adds,
+      adds: "",
     },
     {
       tool: "codex",
@@ -27,7 +26,20 @@ const off = {
       enabled: false,
       approval: "Approve both hooks via /hooks.",
       received: [],
-      adds,
+      adds: "",
+    },
+  ],
+};
+
+const waits = {
+  tools: [
+    {
+      tool: "claude",
+      name: "Claude Code",
+      file: "/home/me/.claude/settings.json",
+      installed: true,
+      error: "",
+      listening: 0,
     },
   ],
 };
@@ -37,6 +49,7 @@ beforeEach(() => useSensor.setState({ state: state() }));
 describe("review settings", () => {
   it("marks bug finding as experimental and disables Checklist when Bugs is off", () => {
     vi.spyOn(api, "steer").mockResolvedValue(off);
+    vi.spyOn(api, "wake").mockResolvedValue(waits);
     const alignmentOnly = {
       ...settings,
       categories: [
@@ -56,20 +69,54 @@ describe("review settings", () => {
   });
 });
 
-describe("steering", () => {
-  it("shows what goes into Claude Code's settings, and writes it only on Add hooks", async () => {
-    vi.spyOn(api, "steer").mockResolvedValue(off);
-    const set = vi.spyOn(api, "setSteer").mockResolvedValue({ ...off, enabled: true });
-    render(<Steering />);
-    fireEvent.click(await screen.findByRole("switch", { name: /Send new issues to Claude Code/ }));
-    expect(screen.getByText("Added to /home/me/.claude/settings.json")).toBeInTheDocument();
-    expect(screen.getByText(/"Stop": \[\]/)).toBeInTheDocument();
-    expect(set).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Add hooks" }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith("claude", true));
+describe("sending to open sessions", () => {
+  it("is on without a switch, and says how many sessions take a prompt", async () => {
+    const [claude] = waits.tools;
+    const get = vi.spyOn(api, "wake").mockResolvedValue(waits);
+    render(<OpenSessions />);
+    expect(await screen.findByText(/Ready. Sessions you open from now on take a prompt/)).toBeInTheDocument();
+    // Nothing to turn on, to approve or to copy.
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/copied|paste/i)).toBeNull();
+    get.mockResolvedValue({ tools: [{ ...claude, listening: 1 }] });
+    fireEvent.focus(window);
+    expect(await screen.findByText("1 open session takes a prompt now.")).toBeInTheDocument();
+    get.mockResolvedValue({ tools: [{ ...claude, listening: 2 }] });
+    fireEvent.focus(window);
+    expect(await screen.findByText("2 open sessions take a prompt now.")).toBeInTheDocument();
   });
 
-  it("previews only the selected file, waits for approval and keeps the other agent on", async () => {
+  it("says when the hook isn't there yet, and why it couldn't be added", async () => {
+    const [claude] = waits.tools;
+    const get = vi.spyOn(api, "wake").mockResolvedValue({ tools: [{ ...claude, installed: false }] });
+    render(<OpenSessions />);
+    expect(await screen.findByText("Hook not added yet.")).toBeInTheDocument();
+    get.mockResolvedValue({ tools: [{ ...claude, installed: false, error: "Permission denied" }] });
+    fireEvent.focus(window);
+    expect(
+      await screen.findByText("Couldn't add the hook to /home/me/.claude/settings.json: Permission denied"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("steering", () => {
+  it("turns on at the click, with nothing to confirm", async () => {
+    const [claude, codex] = off.tools;
+    const on = { enabled: true, tools: [{ ...claude, installed: true, enabled: true }, codex] };
+    const get = vi.spyOn(api, "steer").mockResolvedValue(off);
+    const set = vi.spyOn(api, "setSteer").mockResolvedValue(on);
+    render(<Steering />);
+    const toggle = await screen.findByRole("switch", { name: /Send new issues to Claude Code/ });
+    get.mockResolvedValue(on);
+    fireEvent.click(toggle);
+    expect(set).toHaveBeenCalledWith("claude", true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(screen.getByText("Hooks installed")).toBeInTheDocument();
+  });
+
+  it("says what an agent still wants approved, and keeps the other agent on", async () => {
     const [claude, codex] = off.tools;
     const active = { ...claude, installed: true, enabled: true };
     const before = { enabled: true, tools: [active, codex] };
@@ -78,17 +125,11 @@ describe("steering", () => {
     const save = vi.spyOn(api, "setSteer").mockResolvedValue(after);
     render(<Steering />);
     const toggle = await screen.findByRole("switch", { name: /to Codex/ });
-    fireEvent.click(toggle);
-    expect(screen.getByText(/Added to .*hooks.json/)).toBeInTheDocument();
-    expect(screen.queryByText(/settings.json/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Approve both hooks/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(save).not.toHaveBeenCalled();
-    fireEvent.click(toggle);
+    expect(screen.getByText("Requires approval in the agent’s hook settings.")).toBeInTheDocument();
     get.mockResolvedValue(after);
-    fireEvent.click(screen.getByRole("button", { name: "Add hooks" }));
-    expect(await screen.findByText(/Waiting for the first hook/)).toBeInTheDocument();
+    fireEvent.click(toggle);
     expect(save).toHaveBeenCalledWith("codex", true);
+    expect(await screen.findByText(/Waiting for the first hook. Approve both hooks/)).toBeInTheDocument();
     get.mockResolvedValue({
       enabled: true,
       tools: [active, { ...after.tools[1], received: ["PostToolUse", "Stop"] }],

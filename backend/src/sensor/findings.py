@@ -2,7 +2,8 @@
 
 A finding is kept only when it quotes evidence the review was really given: lines of a diff it was
 shown (with or without their markers), or text of the commands, the reasoning or the agent's last
-message. One about code closes as fixed once none of the code it quotes is in the file any more.
+message. An open one closes as fixed when a review that was shown a change to its file says so, and
+one about code once none of the code it quotes is in the file any more.
 """
 
 from __future__ import annotations
@@ -93,6 +94,21 @@ def stays_open(finding: dict[str, Any]) -> bool:
     return finding["category"] == "out_of_scope" or (
         finding["category"] == "security" and finding["evidence"].get("source") == "commands"
     )
+
+
+def fixed_by(finding: dict[str, Any], evidence: Evidence) -> bool:
+    """Whether a review that read `evidence` can say the finding is fixed. One about a file's code
+    is fixed by changing that file, so not by a review that was shown no change to it: asked which
+    open findings the latest changes fixed, with the agent's last message and no diff in front of
+    it, a model listed two whose code was still in the files, five seconds after they were made.
+    Code that goes without a review seeing it is settled by `code_gone`."""
+    cited = finding["evidence"]
+    if stays_open(finding):
+        return False
+    if cited.get("source") != "diff" or not cited.get("path"):
+        return True
+    shown = {str(Path(evidence["roots"].get(path, ""), path)) for path in evidence["diffs"]}
+    return cited["path"] in evidence["diffs"] or cited.get("file") in shown
 
 
 def code_gone(finding: dict[str, Any]) -> bool:

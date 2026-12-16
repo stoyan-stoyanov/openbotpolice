@@ -1,14 +1,5 @@
 import { useEffect, useState } from "react";
 import { SettingsError, SettingsGroup, SettingsRow, SettingsSection } from "@/components/settings-layout";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
@@ -19,7 +10,7 @@ import { ALIGNMENT_CATEGORIES, CATEGORIES, EXPERIMENTAL_CATEGORIES } from "../ca
 import { notify } from "../notify";
 import { PopUp } from "../parts";
 
-/** Settings › Review: what Sensor looks for, and when. */
+/** Settings › Review: Steering first, the one thing to turn on, then what Sensor looks for, and when. */
 export function ReviewSection({ settings }: { settings: Settings }) {
   const { error, save } = useSave();
   const [extra, setExtra] = useState<string | null>(null);
@@ -33,6 +24,7 @@ export function ReviewSection({ settings }: { settings: Settings }) {
   return (
     <>
       <SettingsError error={error} />
+      <Steering />
       <SettingsSection title="Look for">
         <SettingsGroup>
           {ALIGNMENT_CATEGORIES.map((category) => (
@@ -154,8 +146,67 @@ export function ReviewSection({ settings }: { settings: Settings }) {
           />
         </SettingsGroup>
       </SettingsSection>
-      <Steering />
+      <OpenSessions />
     </>
+  );
+}
+
+/** The engine's answer about its hooks in the agents' hooks files, asked again whenever the window
+ * comes to the front: a hooks file is the user's, and can change under the app. */
+function useHooks<State>(load: () => Promise<State>, paused = false) {
+  const [state, setState] = useState<State | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (paused) return;
+    let active = true;
+    const refresh = () => {
+      void load()
+        .then((next) => {
+          if (active) {
+            setState(next);
+            setError("");
+          }
+        })
+        .catch((err: unknown) => {
+          if (active) setError(errorMessage(err));
+        });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [load, paused]);
+  return { state, setState, error };
+}
+
+type WakeTool = Schemas["WakeTool"];
+
+function waitStatus(tool: WakeTool) {
+  if (tool.error) return `Couldn't add the hook to ${tool.file}: ${tool.error}`;
+  if (!tool.installed) return "Hook not added yet.";
+  if (!tool.listening) return "Ready. Sessions you open from now on take a prompt.";
+  return `${tool.listening} open ${tool.listening === 1 ? "session takes" : "sessions take"} a prompt now.`;
+}
+
+/** Send and Fix all into a session that's open: Open Bot Police adds the hook that waits there by
+ * itself, so this only says how it stands with each agent. */
+export function OpenSessions() {
+  const { state: wake, error } = useHooks(api.wake);
+  if (!wake?.tools.length) return error ? <SettingsError error={error} /> : null;
+  return (
+    <SettingsSection
+      title="Send to open sessions"
+      description="Send and Fix all go into the session where you have it open, and the agent fixes it there."
+    >
+      <SettingsError error={error} />
+      <SettingsGroup>
+        {wake.tools.map((tool) => (
+          <SettingsRow key={tool.tool} title={tool.name} description={waitStatus(tool)} control={null} />
+        ))}
+      </SettingsGroup>
+    </SettingsSection>
   );
 }
 
@@ -170,45 +221,16 @@ function hookStatus(tool: SteerTool) {
   return `${seen} ${tool.approval}`;
 }
 
-/** The dialog previews only the file that this switch will change. */
+/** Steering, an agent at a time: the one thing to turn on, and it's on at the click. */
 export function Steering() {
-  const [steer, setSteer] = useState<Schemas["SteerState"] | null>(null);
-  const [asking, setAsking] = useState<SteerTool | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (busy || asking) return;
-    let active = true;
-    const refresh = () => {
-      void api
-        .steer()
-        .then((next) => {
-          if (active) {
-            setSteer(next);
-            setError("");
-          }
-        })
-        .catch((err: unknown) => {
-          if (active) setError(errorMessage(err));
-        });
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      active = false;
-      window.removeEventListener("focus", refresh);
-    };
-  }, [asking, busy]);
+  const { state: steer, setState: setSteer, error } = useHooks(api.steer, busy);
 
   const change = (tool: SteerTool, enabled: boolean) => {
     setBusy(true);
     void api
       .setSteer(tool.tool, enabled)
-      .then((next) => {
-        setSteer(next);
-        setAsking(null);
-        notify.success(enabled ? `Added hooks to ${tool.file}` : `Removed hooks from ${tool.file}`);
-      })
+      .then(setSteer)
       .catch((err: unknown) => notify.error(errorMessage(err)))
       .finally(() => setBusy(false));
   };
@@ -221,7 +243,7 @@ export function Steering() {
           Steer the agent <span className="sensor-badge">Experimental</span>
         </span>
       }
-      description="Send new medium or high severity issues to the agent while it works. Off by default."
+      description="Send new medium or high severity issues to the agent by itself: while it works, and once more after it stops if one isn't fixed. Off by default."
     >
       <SettingsError error={error} />
       <SettingsGroup>
@@ -232,41 +254,15 @@ export function Steering() {
             description={hookStatus(tool)}
             control={
               <Switch
-                aria-label={`Send new issues to ${tool.name} as it works`}
+                aria-label={`Send new issues to ${tool.name} by itself`}
                 checked={tool.enabled}
                 disabled={busy}
-                onCheckedChange={(on) => (on ? setAsking(tool) : change(tool, false))}
+                onCheckedChange={(on) => change(tool, on)}
               />
             }
           />
         ))}
       </SettingsGroup>
-      {asking ? (
-        <Dialog open onOpenChange={(open) => !open && !busy && setAsking(null)}>
-          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>Add Open Bot Police's hooks to {asking.name}?</DialogTitle>
-              <DialogDescription>
-                After a tool call and before stopping, {asking.name} can receive findings and act on them with
-                its existing permissions. Turning this off removes these hooks.
-              </DialogDescription>
-            </DialogHeader>
-            {asking.approval ? <p className="text-sm">{asking.approval}</p> : null}
-            <div className="min-w-0">
-              <p className="mb-1 break-all text-xs text-muted-foreground">Added to {asking.file}</p>
-              <pre className="sensor-prompt">{asking.adds}</pre>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>
-                Cancel
-              </Button>
-              <Button disabled={busy} onClick={() => change(asking, true)}>
-                Add hooks
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : null}
     </SettingsSection>
   );
 }
