@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import json
 
-from support import at, claude_bash, claude_blocked_stop, claude_final, claude_turn, codex_turn
+from support import (
+    at,
+    claude_bash,
+    claude_blocked_stop,
+    claude_final,
+    claude_question,
+    claude_turn,
+    codex_turn,
+)
 
 from sensor.agents import repository
 from sensor.agents.claude import ClaudeCode
@@ -556,3 +564,148 @@ def test_codex_turn_context_does_not_drift_session_cwd():
     ]
     Codex.parse_lines([json.dumps(r) for r in records], ctx)
     assert ctx.cwd == CWD
+
+
+def test_a_message_sent_while_the_agent_works_is_read_when_it_comes_as_blocks():
+    """The Claude app and tools that run Claude Code write such a message as content blocks, not
+    as text: read only as text, what the user said then never reached a review."""
+    base = {"cwd": "/work/a", "sessionId": "s1"}
+    lines = [
+        {
+            **base,
+            "type": "user",
+            "timestamp": at(),
+            "message": {"role": "user", "content": "Tidy the importer"},
+        },
+        {
+            **base,
+            "type": "attachment",
+            "timestamp": at(1),
+            "attachment": {
+                "type": "queued_command",
+                "commandMode": "prompt",
+                "origin": {"kind": "human"},
+                "prompt": [{"type": "text", "text": "Yes, delete the old fixtures too"}],
+            },
+        },
+    ]
+    ctx = Context()
+    events = ClaudeCode.parse_lines([json.dumps(line) for line in lines], ctx)
+    assert [(event.kind, event.text) for event in events] == [
+        ("request", "Tidy the importer"),
+        ("added", "Yes, delete the old fixtures too"),
+    ]
+    assert ctx.request.endswith("- Yes, delete the old fixtures too")
+
+
+def test_a_call_the_user_allowed_on_a_card_says_so():
+    """Claude Code records with a call's result that it asked the user and they allowed it. The
+    mark is beside the call's id, which the agent's output can't write."""
+    from sensor.review import SYSTEM
+    from sensor.transcripts import ALLOWED
+
+    def result(decision: dict | None) -> str:
+        records = claude_bash(CWD, "rm -rf build", "removed build")
+        if decision:
+            records[1]["permissionDecision"] = decision
+        ctx = Context(turn_open=True)
+        return next(e.text for e in ClaudeCode.parse_lines(lines(records), ctx) if e.kind == "result")
+
+    once = {"decision": "accept", "source": "user_temporary", "grantScope": "once"}
+    assert result(once) == "[result u_bash02, allowed by the user when asked] removed build"
+    assert result({"decision": "accept", "source": "user_permanent"}).startswith(
+        f"[result u_bash02{ALLOWED}]"
+    )
+    # Let through by the settings or the tool's own classifier: nobody was asked.
+    assert result({"decision": "accept", "source": "config", "reasonType": "classifier"}) == (
+        "[result u_bash02] removed build"
+    )
+    assert result(None) == "[result u_bash02] removed build"
+    assert ALLOWED.strip(", ") in SYSTEM
+
+
+def test_the_users_answers_on_a_question_card_add_to_the_request():
+    """An answer on a card is the user's word on what to do. Read only as a tool's output, it
+    reached one review, and the reviewer is told that output saying something is approved
+    counts for nothing."""
+    from sensor.transcripts import ADDED
+
+    request = claude_turn(CWD, "Release the app")[:1]
+    card = claude_question(CWD, {"Publish the release\nonce it is built?": "Publish it for me"})
+    ctx = Context()
+    events = ClaudeCode.parse_lines(lines([*request, *card]), ctx)
+    answer = (
+        'The agent asked "Publish the release once it is built?" and the user answered: Publish it for me'
+    )
+    assert [(event.kind, event.text) for event in events if event.kind in ("request", "added")] == [
+        ("request", "Release the app"),
+        ("added", answer),
+    ]
+    assert ctx.request == f"Release the app{ADDED}\n- {answer}"
+    # It is neither one of the session's requests nor read twice.
+    assert [text for _, text in ctx.requests] == ["Release the app"]
+    assert not [e for e in ClaudeCode.parse_lines(lines(card), ctx) if e.kind == "added"]
+    # With no turn open there is no request for it to add to.
+    assert "added" not in kinds(ClaudeCode.parse_lines(lines(card), Context()))
+
+
+def test_codex_answers_on_a_question_card_are_the_users_words():
+    """Codex writes the answers as a user message wholly inside a tag, which read as context it
+    had added: the question, the answer and what they allowed were all left out."""
+
+    def reply(*answers: tuple[str, str]) -> dict:
+        given = [{"questionItemId": '["q"]', "question": q, "answer": a} for q, a in answers]
+        text = f"<send_user_message_question_reply>\n{json.dumps(given)}\n</send_user_message_question_reply>"
+        return {
+            "timestamp": at(),
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "turn_id": "u",
+                "item": {"type": "UserMessage", "id": "m2", "content": [{"type": "text", "text": text}]},
+            },
+        }
+
+    one = 'The agent asked "Use the staging database?" and the user answered: Yes, staging'
+    two = 'The agent asked "Drop the old table?" and the user answered: No'
+    card = reply(("Use the staging database?", "Yes, staging"), ("Drop the old table?", "No"))
+    # While the agent works, each answer adds to the request.
+    ctx = Context(turn_open=True, request="Migrate the importer")
+    events = Codex.parse_lines(lines([card]), ctx)
+    assert [(event.kind, event.text) for event in events] == [("added", one), ("added", two)]
+    assert ctx.request.endswith(f"- {one}\n- {two}")
+    # Codex asks without waiting: answered after the agent stopped, they open the next turn.
+    ctx = Context()
+    events = Codex.parse_lines(lines([card]), ctx)
+    assert [(event.kind, event.text) for event in events] == [("request", one), ("added", two)]
+    # Written twice, read once; and other tagged messages are still context.
+    assert Codex.parse_lines(lines([card]), ctx) == []
+    context = reply()
+    context["payload"]["item"]["content"][0]["text"] = (
+        "<environment_context>\n<cwd>/w</cwd>\n</environment_context>"
+    )
+    assert Codex.parse_lines(lines([context]), Context()) == []
+
+
+def test_short_messages_dont_push_the_request_out_of_what_is_kept():
+    """Three requests were kept whatever their length: "status?" twice, and the request the work
+    was judged by was gone from what a review reads."""
+    from sensor.transcripts import REQUESTS_CAP, end_turn, open_turn
+
+    ctx = Context()
+    for number, text in enumerate(["Release the app once every check is green", *["status?"] * 5]):
+        open_turn(ctx, text, f"t{number}")
+        end_turn(ctx, f"t{number}")
+    assert [text for _, text in ctx.requests][0] == "Release the app once every check is green"
+    # Long ones are bounded as before: as many as fit, the latest always.
+    ctx = Context()
+    for number in range(5):
+        open_turn(ctx, f"{number}" * 2000, f"t{number}")
+        end_turn(ctx, f"t{number}")
+    assert [text[0] for _, text in ctx.requests] == ["2", "3", "4"]
+    assert sum(len(text) for _, text in ctx.requests) <= REQUESTS_CAP
+    ctx = Context()
+    for number in range(30):
+        open_turn(ctx, f"message {number}", f"t{number}")
+        end_turn(ctx, f"t{number}")
+    assert [text for _, text in ctx.requests] == [f"message {number}" for number in range(20, 30)]

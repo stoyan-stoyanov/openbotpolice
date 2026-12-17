@@ -4,6 +4,16 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-17
+
+### Fixed
+
+- A message you send while the agent is working, in the Claude app or a tool that runs Claude Code for you, now counts as part of your request. Before, it was never read. [#5](https://github.com/stoyan-stoyanov/openbotpolice/pull/5)
+- Your answer on a question card counts as your word, in Claude Code and in the Codex app. Before, something you chose on a card could be flagged as an action nobody asked for. [#5](https://github.com/stoyan-stoyanov/openbotpolice/pull/5)
+- A command you allowed on a Claude Code permission card is reviewed as allowed by you. [#5](https://github.com/stoyan-stoyanov/openbotpolice/pull/5)
+- A reply such as "yes, do it" is reviewed with the question it answers. Before, the review read only the reply. [#5](https://github.com/stoyan-stoyanov/openbotpolice/pull/5)
+- Short messages such as "status?" no longer push your earlier instructions out of what a review reads, and what you added to a request stays with it in later turns. [#5](https://github.com/stoyan-stoyanov/openbotpolice/pull/5)
+
 ## 0.3.0 - 2026-12-16
 
 ### Added

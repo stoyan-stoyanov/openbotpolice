@@ -71,6 +71,22 @@ async def test_a_prompt_sensor_sent_is_still_its_own_after_a_restart(world):
     )
 
 
+async def test_what_a_reply_answers_is_still_known_after_a_restart(world):
+    """The agent's question waits with its session: the reply to it can come after a quit."""
+    w = world()
+    path = w.claude_file()
+    asked = "Tidied. Shall I delete the old fixtures too?"
+    w.write(path, claude_turn(w.project, "Tidy the importer", message=asked))
+    await w.settle()
+    w.restart(ScriptedModel([]))
+    assert w.engine.streams[str(path)].turn.closing == asked
+    w.write(path, claude_turn(w.project, "yes", start=20))
+    await w.settle()
+    assert f"The agent's words, not the user's.\n{asked}" in w.model.seen[-1]
+    w.restart(ScriptedModel([]))
+    assert w.engine.streams[str(path)].turn.before == asked
+
+
 async def test_a_restart_keeps_the_latest_request_for_helpers(world):
     w = world()
     path = w.claude_file()

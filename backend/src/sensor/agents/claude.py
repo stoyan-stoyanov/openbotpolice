@@ -25,6 +25,7 @@ from ..transcripts import (
     SCRIPT_ARGS_CAP,
     Context,
     Event,
+    answered,
     args_text,
     as_dict,
     call_event,
@@ -86,6 +87,31 @@ def own_words(ctx: Context, text: str, at: str) -> Event:
     closed session arrives the same way, marked: it says so."""
     by = wake.sender(text, first=True)
     return open_turn(ctx, wake.sent_text(text) if by else text, at, by)
+
+
+def allowed(decision: Any) -> bool:
+    """Whether Claude Code asked the user about a call and they allowed it, as it records with the
+    call's result (`permissionDecision`): `source` is "user_temporary" for this once and
+    "user_permanent" for always, and "config" for a call its settings or its own classifier let
+    through."""
+    return (
+        isinstance(decision, dict)
+        and decision.get("decision") == "accept"
+        and str(decision.get("source") or "").startswith("user")
+    )
+
+
+def card_answers(ctx: Context, result: Any, at: str) -> list[Event]:
+    """The user's answers on a question card (AskUserQuestion), from what Claude Code recorded
+    with the tool's result: its `questions`, and `answers` by question."""
+    if not isinstance(result, dict) or not isinstance(result.get("questions"), list):
+        return []
+    events: list[Event] = []
+    for question, answer in as_dict(result.get("answers")).items():
+        said = ", ".join(str(part) for part in answer) if isinstance(answer, list) else answer
+        if isinstance(question, str) and isinstance(said, str):
+            events += answered(ctx, question, said, at)
+    return events
 
 
 def asked(text: str) -> str:
@@ -176,8 +202,8 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         # A message sent while the agent worked, delivered with its next step.
         attachment = as_dict(record.get("attachment"))
         if attachment.get("type") == "queued_command" and attachment.get("commandMode") == "prompt":
-            prompt = attachment.get("prompt")
-            text = relayed(attachment.get("origin")) or (asked(prompt) if isinstance(prompt, str) else "")
+            # The Claude app and tools that run Claude Code write the prompt as content blocks.
+            text = relayed(attachment.get("origin")) or asked(text_of(attachment.get("prompt")))
             if text and text not in ctx.opened:
                 events.append(open_turn(ctx, text, at))
         return events
@@ -235,13 +261,16 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
                 events.append(own_words(ctx, text, at))
             return events
         texts = []
+        ok = allowed(record.get("permissionDecision"))
+        returned = False
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_result":
                 failed = bool(block.get("is_error"))
                 body = capped_result(text_of(block.get("content")))
-                events.append(result_event(block.get("tool_use_id"), body, at, failed=failed))
+                events.append(result_event(block.get("tool_use_id"), body, at, failed=failed, allowed=ok))
+                returned = returned or not failed
                 if not failed and (diff := diff_event(record.get("toolUseResult"), ctx.cwd)):
                     diff.at = at
                     events.append(diff)
@@ -250,6 +279,8 @@ def parse_record(record: dict[str, Any], ctx: Context) -> list[Event]:
         text = "\n".join(texts).strip()
         if inline_helper:
             return events
+        if returned and not ctx.helper:
+            events += card_answers(ctx, record.get("toolUseResult"), at)
         if text.startswith("[Request interrupted by user"):
             events += end_turn(ctx, at)
         elif text := asked(text):

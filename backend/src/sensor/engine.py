@@ -72,7 +72,7 @@ from .steer import Steerer
 from .store import Store
 from .stream import Stream, take_batch
 from .times import iso, now_iso, seconds, stamp
-from .transcripts import REQUEST_CAP, WORK, Context, Event, first_asked, split_session_key
+from .transcripts import REQUEST_CAP, WORK, Context, Event, earlier_requests, first_asked, split_session_key
 from .tree import Changes, Tree, full
 from .wake import Waker
 from .wake import message as marked
@@ -440,6 +440,8 @@ class Engine:
             head, _ = read_lines(stream.path, 0, HEAD)
             for event in self.agents[stream.source].parse_lines(head, stream.ctx):
                 stream.as_context(event)
+            # What the agent said at the file's start isn't what the latest request came after.
+            stream.turn.closing = ""
             self._latest_turn(stream)
         stream.loaded = True
         self._name(stream)
@@ -1000,14 +1002,14 @@ class Engine:
             asked = first_asked(stream.turn.request)[:REQUEST_CAP]
             index = next((i for i in range(len(requests) - 1, -1, -1) if requests[i][1] == asked), None)
             index = len(requests) - 1 if index is None else index
-            return stream.turn.request, [text for _, text in requests[:index]]
+            return stream.turn.request, earlier_requests(main.ctx, index)
         began = stamp(stream.ctx.turn_at) if stream.ctx.turn_at else None
         if began is not None and requests and stamp(requests[-1][0]) > began:
             before = [index for index, (at, _) in enumerate(requests) if stamp(at) <= began]
             if before:
-                return requests[before[-1]][1], [text for _, text in requests[: before[-1]]]
+                return requests[before[-1]][1], earlier_requests(main.ctx, before[-1])
         # Begun in the current turn: judged by it, with what the user added while it ran.
-        return main.ctx.request, [text for _, text in requests[:-1]]
+        return main.ctx.request, earlier_requests(main.ctx, len(requests) - 1)
 
     def retire_gone(self, session: str | None = None) -> int:
         """Closes the open findings about code that isn't there any more, of one session or all."""

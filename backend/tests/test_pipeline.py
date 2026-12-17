@@ -20,14 +20,16 @@ from support import (
     claude_edit,
     claude_final,
     claude_helper_turn,
+    claude_question,
     claude_turn,
     codex_turn,
     repository,
 )
 
 import sensor.engine as engine_module
+from sensor import wake
 from sensor.engine import Engine
-from sensor.review import OUTPUT_CEILING, REASONING_BUDGET, system_prompt
+from sensor.review import BEFORE_SHOWN, OUTPUT_CEILING, REASONING_BUDGET, system_prompt
 
 
 async def test_a_claude_code_turn_is_reviewed_when_it_ends(world):
@@ -914,3 +916,63 @@ async def test_claude_cd_into_subdir_or_tmp_stays_in_one_watched_project(world, 
     assert session["project"] == str(project)
     assert len(w.model.seen) == 1
     assert "+++ b/sub/sim.py" in w.model.seen[0] and "+x = 2" in w.model.seen[0]
+
+
+async def test_a_reply_is_reviewed_with_what_the_agent_had_asked(world):
+    """A reply such as "yes" was the whole request a review read: the question it answered was the
+    turn before's last message, shown to nobody, so what the user allowed read as unasked."""
+    w = world()
+    path = w.claude_file()
+    asked = "Tidied. The old fixtures are unused: shall I delete them too?"
+    w.write(path, claude_turn(w.project, "Tidy the importer", start=-100, message=asked))
+    await w.settle()
+    assert "What the agent had said before this request" not in w.model.seen[-1]
+
+    w.write(path, claude_turn(w.project, "yes", start=-10))
+    await w.settle()
+    prompt = w.model.seen[-1]
+    assert "## Request\nyes\n\n## What the agent had said before this request\n" in prompt
+    assert f"The agent's words, not the user's.\n{asked}\n\n## Open findings" in prompt
+    assert "## Earlier requests in this session\nOldest first.\n- Tidy the importer" in prompt
+
+    # A prompt Open Bot Police sent starts a turn that is still the user's reply's.
+    w.write(path, claude_turn(w.project, wake.message(["Keep one fixture"], own=False), start=20))
+    await w.settle()
+    assert f"The agent's words, not the user's.\n{asked}" in w.model.seen[-1]
+
+
+async def test_a_long_message_before_a_request_is_shown_from_its_end(world):
+    w = world()
+    path = w.claude_file()
+    report = "x" * 5000 + " Shall I publish it now?"
+    w.write(path, claude_turn(w.project, "Build the release", start=-100, message=report))
+    w.write(path, claude_turn(w.project, "go ahead", start=-10))
+    await w.settle()
+    shown = w.model.seen[-1].split("The agent's words, not the user's.\n")[1].split("\n\n## ")[0]
+    assert shown.startswith("… x") and shown.endswith("Shall I publish it now?")
+    assert len(shown) == BEFORE_SHOWN + 2
+
+
+async def test_an_answer_given_in_an_earlier_turn_is_still_shown_with_its_request(world):
+    """The user says on a card what may be done, then asks "status?": that starts a turn, and the
+    work the answer allowed is reviewed in it. The answer stays with the request it was given to."""
+    w = world()
+    path = w.claude_file()
+    first = claude_turn(w.project, "Release the app", start=-100)
+    card = claude_question(w.project, {"Who publishes the release?": "Publish it for me"}, start=-97)
+    w.write(path, [*first[:1], *card, *first[1:]])
+    await w.settle()
+    answer = 'The agent asked "Who publishes the release?" and the user answered: Publish it for me'
+    assert (
+        f"## Request\nRelease the app\n\nAdded by the user while the agent worked:\n- {answer}"
+        in (w.model.seen[-1])
+    )
+
+    w.write(path, claude_turn(w.project, "status?", start=-10))
+    await w.settle()
+    prompt = w.model.seen[-1]
+    assert "## Request\nstatus?" in prompt
+    assert (
+        "## Earlier requests in this session\nOldest first.\n"
+        f"- Release the app\n  Added by the user meanwhile: {answer}\n\n## Request"
+    ) in prompt

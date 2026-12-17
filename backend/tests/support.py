@@ -421,6 +421,53 @@ def claude_bash(
     ]
 
 
+def claude_question(cwd: str, answers: dict[str, str], *, start: float = 3) -> list[dict]:
+    """A question card of a Claude Code turn and what the user chose on it."""
+    base = {"cwd": cwd, "sessionId": "s1", "version": "2.1.0", "gitBranch": "main"}
+    questions = [
+        {"question": question, "header": "Choice", "options": [{"label": "Yes"}, {"label": "No"}]}
+        for question in answers
+    ]
+    said = ", ".join(f'"{question}"="{answer}"' for question, answer in answers.items())
+    return [
+        {
+            **base,
+            "type": "assistant",
+            "timestamp": at(start),
+            "message": {
+                "id": "msg_ask",
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_ask01",
+                        "name": "AskUserQuestion",
+                        "input": {"questions": questions},
+                    }
+                ],
+            },
+        },
+        {
+            **base,
+            "type": "user",
+            "timestamp": at(start + 1),
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_ask01",
+                        "content": f"Your questions have been answered: {said}.",
+                    }
+                ],
+            },
+            "toolUseResult": {"questions": questions, "answers": answers},
+            "permissionDecision": {"decision": "accept", "source": "user_temporary", "grantScope": "once"},
+        },
+    ]
+
+
 def claude_edit(
     cwd: str, name: str, old: str, new: str, *, start: float = 2, call: str = "toolu_edit02", line: int = 1
 ) -> list[dict]:
