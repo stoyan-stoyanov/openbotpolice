@@ -11,7 +11,7 @@ import asyncio
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .review import COMMANDS_CAP, DIFF_CAP, REASONING_CAP, Evidence
+from .review import BEFORE_SHOWN, COMMANDS_CAP, DIFF_CAP, REASONING_CAP, Evidence
 from .times import iso, stamp
 from .transcripts import Context, Event, with_added, with_sent
 from .tree import Changes
@@ -44,6 +44,11 @@ def take_batch(pending: list[Event]) -> tuple[list[Event], bool]:
     return batch, False
 
 
+def ending(text: str) -> str:
+    """The end of a message of the agent's, as the request after it is shown with."""
+    return text if len(text) <= BEFORE_SHOWN else f"… {text[-BEFORE_SHOWN:]}"
+
+
 def recent_calls(calls: list[str]) -> list[str]:
     """The turn's latest commands, only as many as a review of its last message reads: it sees
     the last `COMMANDS_CAP` characters of them. Kept with the session, so more would be written
@@ -73,6 +78,10 @@ class Turn:
     work: bool = False
     # When the turn began, as its request's line says.
     at: str = ""
+    # The end of the agent's last message when the request came, which a reply such as "yes"
+    # answers; and of its latest message since, which the next request will have come after.
+    before: str = ""
+    closing: str = ""
 
     def copy(self) -> Turn:
         return replace(self, calls=list(self.calls))
@@ -124,7 +133,11 @@ class Stream:
             else:
                 # A prompt Sensor sent starts a turn that is still judged by what the user asked.
                 asked = with_sent(self.turn.request, event.text, event.sent) if event.sent else event.text
-                self.turn = Turn(request=asked, task=self.turn.task, at=event.at)
+                # What the user's own request came after stays what it answers.
+                before = self.turn.before if event.sent else self.turn.closing
+                self.turn = Turn(
+                    request=asked, task=self.turn.task, at=event.at, before=before, closing=self.turn.closing
+                )
         elif event.kind == "added":
             if self.helper:
                 self.turn.task += f"\n{event.text}"
@@ -132,6 +145,8 @@ class Stream:
                 self.turn.request = with_sent(self.turn.request, event.text, event.sent)
             else:
                 self.turn.request = with_added(self.turn.request, event.text)
+        elif event.kind == "said" and not self.helper:
+            self.turn.closing = ending(event.text)
 
     def evidence(self, batch: list[Event], final: bool, changes: Changes | None = None) -> Evidence | None:
         """What a review of `batch` reads, with the turn moved along by it; None when there's
@@ -153,6 +168,7 @@ class Stream:
                 roots[event.path] = event.root
             elif event.kind == "said":
                 self.turn.said = event.text
+                self.as_context(event)
             elif event.kind == "reasoning":
                 reasoning.append(event.text)
         if changes:
@@ -180,6 +196,7 @@ class Stream:
             "commands": text[-COMMANDS_CAP:],
             "said": turn.said,
             "reasoning": "\n\n".join(reasoning)[-REASONING_CAP:],
+            "before": turn.before,
         }
 
     def row(self) -> dict[str, Any]:
@@ -201,6 +218,8 @@ class Stream:
                 "turn_calls": self.turn.calls,
                 "turn_work": self.turn.work,
                 "turn_began": self.turn.at,
+                "before": self.turn.before,
+                "closing": self.turn.closing,
             },
             "pending": [[e.kind, e.text, e.path, e.at, e.root, e.sent] for e in self.pending],
         }
@@ -227,6 +246,8 @@ class Stream:
                 calls=recent_calls([str(line) for line in context.get("turn_calls") or []]),
                 work=bool(context.get("turn_work")),
                 at=str(context.get("turn_began") or ""),
+                before=str(context.get("before") or ""),
+                closing=str(context.get("closing") or ""),
             ),
             pending=[Event(*item) for item in row["pending"]],
         )

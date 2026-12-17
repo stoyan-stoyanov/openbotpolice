@@ -278,6 +278,7 @@ class BugFinder:
             "commands": "\n".join(main.turn.calls)[-COMMANDS_CAP:],
             "said": main.turn.said,
             "reasoning": state.reasoning,
+            "before": main.turn.before,
         }
         return shown, changes.latest
 

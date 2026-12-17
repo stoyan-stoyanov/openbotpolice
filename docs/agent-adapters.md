@@ -11,9 +11,9 @@ Sensor's review doesn't care which agent wrote a session. Each transcript become
 | Event | What it is |
 |---|---|
 | `request` | The message that opens a turn: the user's, or a prompt Open Bot Police sent (Send, Fix all, Steering by itself), which the event says (`sent`: "user" or "own"). Such a prompt adds to the user's request and isn't one itself: an adapter tells it by the line `wake.message` puts first (`wake.sender`) and passes who sent it to `open_turn` |
-| `added` | A message the user sent while the agent worked |
+| `added` | A message the user sent while the agent worked, or their answer on a card the agent put to them, with its question (`transcripts.answered`, `answer_text`) |
 | `call` | A command or tool call, with its arguments. A shell command also says the folder it ran in (`call_event(..., shell=folder)`): the files it names are looked at for changes it made, which no edit call records |
-| `result` | What the call returned, marked when it failed. A long one keeps its start and its end (`capped_result`) |
+| `result` | What the call returned, marked when it failed, and when the agent's tool recorded that it asked the user about the call and they allowed it (`result_event(..., allowed=True)`). A long one keeps its start and its end (`capped_result`) |
 | `diff` | A change to a file, as a unified diff, with the folder it's relative to |
 | `said` | The agent's message to the user |
 | `reasoning` | The agent's reasoning, where the agent writes it down |

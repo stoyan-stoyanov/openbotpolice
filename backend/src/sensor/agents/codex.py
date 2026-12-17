@@ -33,6 +33,7 @@ from ..transcripts import (
     SCRIPT_ARGS_CAP,
     Context,
     Event,
+    answer_text,
     args_text,
     as_dict,
     call_event,
@@ -55,6 +56,11 @@ SHELL_TOOLS = {"shell", "container.exec", "exec_command", "local_shell", "shell_
 # (`<environment_context>…</environment_context>`, `<user_instructions>`, `<turn_aborted>`): context,
 # not a request. A request that only starts with "<" ("<Button> doesn't render") is still one.
 WRAPPED = re.compile(r"<([a-z_]+)>.*</\1>", re.DOTALL)
+# One such message is the user's own word: their answers on a question card, as a list of
+# `question` and `answer`.
+REPLY = re.compile(
+    r"\s*<send_user_message_question_reply>(.*)</send_user_message_question_reply>\s*", re.DOTALL
+)
 
 
 def asked(ctx: Context, text: str) -> bool:
@@ -64,9 +70,31 @@ def asked(ctx: Context, text: str) -> bool:
     return bool(text) and not WRAPPED.fullmatch(text) and not (ctx.turn_open and text in ctx.opened)
 
 
+def card_answers(text: str) -> list[str] | None:
+    """The user's answers on a question card the agent put to them (`request_user_input_async`),
+    each with its question; None when the message isn't one. Codex asks without waiting, so the
+    answers come as a user message: while the agent works, or as the turn's first."""
+    if not (reply := REPLY.fullmatch(text)):
+        return None
+    try:
+        given = json.loads(reply.group(1))
+    except ValueError:
+        return []
+    return [
+        answer_text(item["question"], item["answer"])
+        for item in (given if isinstance(given, list) else [])
+        if isinstance(item, dict)
+        and isinstance(item.get("question"), str)
+        and isinstance(item.get("answer"), str)
+        and item["answer"].strip()
+    ]
+
+
 def message(ctx: Context, text: str, at: str) -> list[Event]:
     """A user message as the turn it opens or adds to. A prompt Sensor sent arrives as one,
     marked (`Engine.resume`): it says so, and adds to what the user asked."""
+    if (answers := card_answers(text)) is not None:
+        return [open_turn(ctx, answer, at) for answer in answers if asked(ctx, answer)]
     by = wake.sender(text, first=True)
     text = wake.sent_text(text) if by else text
     return [open_turn(ctx, text, at, by)] if asked(ctx, text) else []

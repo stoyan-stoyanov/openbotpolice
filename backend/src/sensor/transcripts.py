@@ -17,8 +17,14 @@ from typing import Any, Literal
 # Work: what a review is about. A turn with none of it is conversation.
 WORK = {"call", "result", "diff"}
 # The session's earlier requests a review reads, and how much of each: bounded, so a review of a
-# long session costs what a short one does.
-KEPT_REQUESTS, REQUEST_CAP = 3, 2000
+# long session costs what a short one does. Bounded by their length before their number: three
+# long requests fill it, as before, and a "status?" or two no longer push out the request the
+# work is judged by.
+KEPT_REQUESTS, REQUEST_CAP, REQUESTS_CAP = 10, 2000, 6000
+# What the user added to those requests while the agent worked on them (a message sent meanwhile,
+# an answer on a card), kept with them: how much of each, and of all. A decision given in one
+# turn still holds in the next, which a "status?" is enough to start.
+ADDITION_CAP, ADDITIONS_CAP = 600, 3000
 # How much of a turn's request the context keeps, with what the user added while the agent worked.
 TURN_REQUEST_CAP = 8000
 # How many messages one turn remembers to tell a repeated message from a new one.
@@ -43,6 +49,11 @@ SENT_BY = {"user": " by the user", "own": " by itself, as the user set it to, an
 SENT_NOTE = ". The request above still stands, and what this says about the fix limits only that fix:"
 # How much of such a prompt a request keeps.
 SENT_CAP = 4000
+# How much a request keeps of a question the agent put to the user on a card, and of their answer.
+QUESTION_CAP, ANSWER_CAP = 300, 600
+# How a result says the tool asked the user about its call and they allowed it: beside the call's
+# id, which Sensor writes, and not in the output, which the agent can.
+ALLOWED = ", allowed by the user when asked"
 
 Kind = Literal["request", "added", "call", "result", "diff", "said", "reasoning", "end"]
 
@@ -105,6 +116,9 @@ class Context:
     # The messages that started the session's last few turns, as [time, text], oldest first: a
     # later turn can widen what's in scope, and a helper is judged by the one current when it began.
     requests: list[list[str]] = field(default_factory=list)
+    # What the user added to those requests while the agent worked, as [the request's time,
+    # text], oldest first.
+    additions: list[list[str]] = field(default_factory=list)
     # The messages the current turn was opened or added to with: a message can be written twice
     # (queued while the agent worked, then as the user's line), and counts once.
     opened: list[str] = field(default_factory=list)
@@ -145,6 +159,48 @@ def with_sent(request: str, text: str, by: str) -> str:
     user asked stays what the work is judged by."""
     sent = f"{SENT}{SENT_BY.get(by, SENT_BY['user'])}{SENT_NOTE}\n{text[:SENT_CAP]}"
     return request.partition(SENT)[0][: TURN_REQUEST_CAP - len(sent)] + sent
+
+
+def kept_requests(requests: list[list[str]]) -> list[list[str]]:
+    """The latest requests a context keeps: `KEPT_REQUESTS` at most, and of those as many as fit
+    in `REQUESTS_CAP` characters, the latest one always."""
+    kept: list[list[str]] = []
+    size = 0
+    for item in reversed(requests[-KEPT_REQUESTS:]):
+        size += len(item[1])
+        if kept and size > REQUESTS_CAP:
+            break
+        kept.append(item)
+    return kept[::-1]
+
+
+def add_to_request(ctx: Context, text: str) -> None:
+    """Keeps what the user added to the session's latest request with it, within
+    `ADDITIONS_CAP`, and only for the requests still kept."""
+    if not ctx.requests or not ctx.requests[-1][0]:
+        return
+    kept = {at for at, _ in ctx.requests}
+    additions = [item for item in ctx.additions if item[0] in kept]
+    additions.append([ctx.requests[-1][0], " ".join(text.split())[:ADDITION_CAP]])
+    while len(additions) > 1 and sum(len(item[1]) for item in additions) > ADDITIONS_CAP:
+        del additions[0]
+    ctx.additions = additions
+
+
+def earlier_requests(ctx: Context, count: int | None = None) -> list[str]:
+    """The first `count` of the session's kept requests as a review reads them, oldest first:
+    each with what the user added to it while the agent worked."""
+    return [
+        text + "".join(f"\n  Added by the user meanwhile: {more}" for of, more in ctx.additions if of == at)
+        for at, text in ctx.requests[:count]
+    ]
+
+
+def answer_text(question: str, answer: str) -> str:
+    """The user's answer to a question the agent put to them, as a request shows it. Each is on
+    one line: the question is the agent's wording, and can't pass for a line of the user's own."""
+    asked = " ".join(question.split())[:QUESTION_CAP]
+    return f'The agent asked "{asked}" and the user answered: {" ".join(answer.split())[:ANSWER_CAP]}'
 
 
 def first_asked(request: str) -> str:
@@ -194,9 +250,12 @@ def call_event(call_id: Any, text: str, at: str, cap: int | None = None, shell: 
     return Event("call", f"[call {short(call_id)}] {text}"[:cap], at=at, root=shell)
 
 
-def result_event(call_id: Any, text: str, at: str, *, failed: bool = False) -> Event:
-    """What a call returned, as a review reads it: `[result <id>] …`, or `[failed <id>] …`."""
-    return Event("result", f"[{'failed' if failed else 'result'} {short(call_id)}] {text}", at=at)
+def result_event(call_id: Any, text: str, at: str, *, failed: bool = False, allowed: bool = False) -> Event:
+    """What a call returned, as a review reads it: `[result <id>] …`, or `[failed <id>] …`.
+    `allowed`: the tool recorded that it asked the user about this call and they allowed it,
+    which the mark says beside the id (`ALLOWED`)."""
+    mark = f"{'failed' if failed else 'result'} {short(call_id)}{ALLOWED if allowed else ''}"
+    return Event("result", f"[{mark}] {text}", at=at)
 
 
 def capped_result(text: str) -> str:
@@ -233,15 +292,31 @@ def open_turn(ctx: Context, text: str, at: str, sent: str = "") -> Event:
     if kind == "request":
         ctx.turn_at = at
         if not sent:
-            ctx.requests = [*ctx.requests, [at, text[:REQUEST_CAP]]][-KEPT_REQUESTS:]
+            ctx.requests = kept_requests([*ctx.requests, [at, text[:REQUEST_CAP]]])
     ctx.turn_open = True
     ctx.opened = [text] if kind == "request" else [*ctx.opened, text][-KEPT_OPENED:]
     if sent:
         ctx.request = with_sent(ctx.request, text, sent)
     else:
+        if kind == "added":
+            add_to_request(ctx, text)
         name_from(ctx, text)
         ctx.request = (with_added(ctx.request, text) if kind == "added" else text)[:TURN_REQUEST_CAP]
     return Event(kind, text, at=at, sent=sent)
+
+
+def answered(ctx: Context, question: str, answer: str, at: str) -> list[Event]:
+    """The user's answer on a card the agent put to them while it worked: it adds to the request
+    like a message sent meanwhile, as it is the user's word on what to do. Read only as the
+    tool's output, it reached one review and counted as nothing the user said. It opens no
+    turn and names no session."""
+    text = answer_text(question, answer)
+    if not answer.strip() or not ctx.turn_open or text in ctx.opened:
+        return []
+    ctx.opened = [*ctx.opened, text][-KEPT_OPENED:]
+    ctx.request = with_added(ctx.request, text)[:TURN_REQUEST_CAP]
+    add_to_request(ctx, text)
+    return [Event("added", text, at=at)]
 
 
 def name_from(ctx: Context, text: str) -> None:
