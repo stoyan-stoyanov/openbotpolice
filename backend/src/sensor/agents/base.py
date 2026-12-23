@@ -37,6 +37,9 @@ class Agent:
     wake_entry: ClassVar[dict[str, Any]] = {}
     wake_hosts: ClassVar[tuple[str, tuple[str, ...]]] = ("", ())
     wake_kept: ClassVar[tuple[tuple[str, ...], ...]] = ()
+    # What a hook's input holds, all of it, when its event came in the middle of a session: the
+    # hook that waits there already is the one to keep, and the new one ends.
+    wake_again: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, root: Path | None = None):
         # The folder its sessions are read from: `home()`, unless a test gives another. Only the
