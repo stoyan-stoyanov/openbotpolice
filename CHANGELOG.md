@@ -4,9 +4,11 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-25
+
 ### Fixed
 
-- Open Bot Police no longer leaves a background script behind for every reply while the app is closed. Before, a long Claude Code session could gather hundreds of them and keep the computer busy. Those left from before end when you open the updated app. [#6](https://github.com/stoyan-stoyanov/openbotpolice/pull/6)
+- Fixed a slowdown when you kept using Claude Code after closing Open Bot Police. A long session could leave hundreds of background processes running. Open the updated app once to clear the extras. [#6](https://github.com/stoyan-stoyanov/openbotpolice/pull/6)
 
 ## 0.3.1 - 2026-12-17
 

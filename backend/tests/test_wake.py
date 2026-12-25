@@ -254,15 +254,39 @@ async def test_what_an_earlier_process_left_ends_no_hook(start, tmp_path):
             hook.kill()
             hook.wait()
 
-    # Starting, Open Bot Police clears what is there and swaps the script. One that waits goes on.
+    # A restart must keep the Stop hook visible even before its next poll. Otherwise a
+    # compaction takes its place and the Claude app can no longer take a prompt.
     waiting, script = start(), tmp_path / "wait.sh"
     await until(lambda: ours.read_text().endswith(f"-{waiting.pid}\n"))
-    (tmp_path / "waiters" / "claude-1").write_text("1-1\n")
+    stale = ours.parent / "claude-1"
+    stale.write_text("1-1\n")
+    os.utime(stale, (1, 1))
     with script.open() as before:
         wake.write_script(tmp_path, [ClaudeCode()], "the-hooks-token")
         assert not os.path.samestat(os.fstat(before.fileno()), script.stat())
-    await until(lambda: ours.exists() and ours.read_text().endswith(f"-{waiting.pid}\n"))
+    assert ours.read_text().endswith(f"-{waiting.pid}\n")
+    assert start(COMPACTED).wait(5) == 0
     assert waiting.poll() is None and [file.name for file in ours.parent.iterdir()] == [ours.name]
+
+
+def test_without_a_writable_marker_hooks_do_not_pile_up_while_closed(start, tmp_path):
+    (tmp_path / "waiters").rmdir()
+    assert start().wait(3) == 0
+    # A running engine can still manage its own hooks.
+    (tmp_path / "open").touch()
+    assert start().wait(3) == 2
+
+
+async def test_hooks_can_still_retire_when_ps_is_unavailable(start, tmp_path):
+    ps = tmp_path / "bin" / "ps"
+    ps.write_text("#!/bin/sh\nexit 1\n")
+    ps.chmod(0o755)
+    first = start()
+    ours = tmp_path / "waiters" / f"claude-{os.getpid()}"
+    await until(lambda: ours.exists() and ours.read_text().endswith(f"-{first.pid}\n"))
+    second = start()
+    await until(lambda: first.poll() == 0)
+    assert second.poll() is None
 
 
 async def test_a_prompt_for_an_agent_at_rest_starts_a_turn_where_the_session_is_open(world):
