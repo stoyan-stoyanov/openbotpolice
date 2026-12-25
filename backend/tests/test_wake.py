@@ -1,14 +1,16 @@
 """Send into an open session: the waiting hook goes in and out of the user's hooks file alone, a
 prompt reaches an agent at rest as a turn of its own, one sent while it works waits for its stop,
-one for a session that's open with no hook to take it is kept for it, and a session whose hook is
-gone isn't counted on."""
+one for a session that's open with no hook to take it is kept for it, a session whose hook is gone
+isn't counted on, and of a session's hooks one waits, with Open Bot Police open or closed."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
+import time
 
 import pytest
 from support import MODEL, api, at, claude_final, claude_turn
@@ -23,6 +25,7 @@ SESSION = "session-1"
 KEY = f"claude:{SESSION}"
 STOPPED = {"session_id": SESSION, "hook_event_name": "Stop"}
 OPENED = {"session_id": SESSION, "hook_event_name": "SessionStart", "source": "startup"}
+COMPACTED = {**OPENED, "source": "compact"}
 PROMPT = "Open Bot Police flagged: bad rows are dropped silently in `importer.py`. Count them."
 USERS_OWN = {
     "model": "opus",
@@ -166,6 +169,124 @@ def test_the_hook_stands_down_where_nobody_has_the_session_open(tmp_path):
     assert (
         run("claude", "sdk-cli", "--output-format", "stream-json", "--permission-prompt-tool", "stdio") == 0
     )
+
+
+@pytest.fixture
+def start(tmp_path):
+    """Starts the hook's own script, as the agent's process does at each event: this one, or a
+    process of its own for another session. Its curl finds Open Bot Police closed until there's a
+    file `open`, and its sleep is short."""
+    wake.write_script(tmp_path, [ClaudeCode()], "the-hooks-token")
+    (tmp_path / "hook.env").write_text("SENSOR_PORT=1\n")
+    commands = {
+        "curl": f"cat >/dev/null\n[ -e '{tmp_path}/open' ] || exit 7\nprintf 'Fix it\\n200'\n",
+        "sleep": "exec /bin/sleep 0.05\n",
+    }
+    (tmp_path / "bin").mkdir()
+    for name, text in commands.items():
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{text}")
+        (tmp_path / "bin" / name).chmod(0o755)
+    another = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+    hooks: list[subprocess.Popen[str]] = []
+
+    def start(payload: dict = STOPPED, *, elsewhere: bool = False) -> subprocess.Popen[str]:
+        hook = subprocess.Popen(
+            [*([sys.executable, "-c", another] if elsewhere else []), str(tmp_path / "wait.sh"), "claude"],
+            env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "CLAUDE_CODE_ENTRYPOINT": "cli"},
+            stdin=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        hooks.append(hook)
+        assert hook.stdin
+        hook.stdin.write(json.dumps(payload, separators=(",", ":")))  # As Claude Code writes it.
+        hook.stdin.close()
+        return hook
+
+    yield start
+    for hook in hooks:
+        hook.kill()
+        hook.wait()
+        assert hook.stderr
+        hook.stderr.close()
+
+
+async def test_while_open_bot_police_is_closed_only_a_sessions_newest_hook_waits(start, tmp_path):
+    other = start(elsewhere=True)
+    hooks = [start(OPENED), start(), start(), start()]
+    newest = hooks[-1]
+    await until(lambda: [hook.poll() for hook in hooks] == [0, 0, 0, None])
+    await asyncio.sleep(0.3)
+    assert newest.poll() is None and other.poll() is None
+    # Opened later, it still reaches both sessions, each through its one hook.
+    (tmp_path / "open").touch()
+    await until(lambda: newest.poll() is not None and other.poll() is not None)
+    assert [newest.returncode, other.returncode] == [2, 2]
+    assert [hook.stderr.read() for hook in (*hooks, other)] == ["", "", "", "Fix it\n", "Fix it\n"]
+
+
+async def test_a_compaction_leaves_the_hook_that_waits(start):
+    # With none waiting, the one the compaction started does.
+    first = start(COMPACTED)
+    await asyncio.sleep(0.3)
+    assert first.poll() is None
+    stopped = start()
+    await until(lambda: first.poll() == 0)
+    assert start(COMPACTED).wait(5) == 0
+    await asyncio.sleep(0.3)
+    assert stopped.poll() is None
+    # The same words in what the agent said are no compaction.
+    words = '"hook_event_name":"SessionStart","source":"compact"'
+    said = start({**STOPPED, "last_assistant_message": words})
+    await until(lambda: stopped.poll() == 0)
+    assert said.poll() is None
+
+
+async def test_what_an_earlier_process_left_ends_no_hook(start, tmp_path):
+    ours = tmp_path / "waiters" / f"claude-{os.getpid()}"
+    # An earlier hook's name, one whose process number another program has by now, and no name.
+    for left in ("1-1", f"{int(time.time()) + 3600}-{os.getpid()}", "?"):
+        for payload in (STOPPED, COMPACTED):
+            ours.write_text(f"{left}\n")
+            hook = start(payload)
+            await until(lambda hook=hook: ours.read_text().endswith(f"-{hook.pid}\n"))
+            assert hook.poll() is None
+            hook.kill()
+            hook.wait()
+
+    # A restart must keep the Stop hook visible even before its next poll. Otherwise a
+    # compaction takes its place and the Claude app can no longer take a prompt.
+    waiting, script = start(), tmp_path / "wait.sh"
+    await until(lambda: ours.read_text().endswith(f"-{waiting.pid}\n"))
+    stale = ours.parent / "claude-1"
+    stale.write_text("1-1\n")
+    os.utime(stale, (1, 1))
+    with script.open() as before:
+        wake.write_script(tmp_path, [ClaudeCode()], "the-hooks-token")
+        assert not os.path.samestat(os.fstat(before.fileno()), script.stat())
+    assert ours.read_text().endswith(f"-{waiting.pid}\n")
+    assert start(COMPACTED).wait(5) == 0
+    assert waiting.poll() is None and [file.name for file in ours.parent.iterdir()] == [ours.name]
+
+
+def test_without_a_writable_marker_hooks_do_not_pile_up_while_closed(start, tmp_path):
+    (tmp_path / "waiters").rmdir()
+    assert start().wait(3) == 0
+    # A running engine can still manage its own hooks.
+    (tmp_path / "open").touch()
+    assert start().wait(3) == 2
+
+
+async def test_hooks_can_still_retire_when_ps_is_unavailable(start, tmp_path):
+    ps = tmp_path / "bin" / "ps"
+    ps.write_text("#!/bin/sh\nexit 1\n")
+    ps.chmod(0o755)
+    first = start()
+    ours = tmp_path / "waiters" / f"claude-{os.getpid()}"
+    await until(lambda: ours.exists() and ours.read_text().endswith(f"-{first.pid}\n"))
+    second = start()
+    await until(lambda: first.poll() == 0)
+    assert second.poll() is None
 
 
 async def test_a_prompt_for_an_agent_at_rest_starts_a_turn_where_the_session_is_open(world):

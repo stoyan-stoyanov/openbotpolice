@@ -427,6 +427,10 @@ class ClaudeCode(Agent):
     wake_entry = {"asyncRewake": True}
     wake_hosts = ("CLAUDE_CODE_ENTRYPOINT", (TERMINAL, DESKTOP))
     wake_kept = (("--input-format stream-json", "--input-format=stream-json"), ("--permission-prompt-tool",))
+    # Claude Code starts the `SessionStart` hooks again after it compacted a conversation. In the
+    # Claude app such a hook can't start a turn (`wakes`), and the one from the last stop can. Its
+    # input is JSON on one line without spaces; inside a value the quotes would be escaped.
+    wake_again = ('"hook_event_name":"SessionStart"', '"source":"compact"')
 
     @classmethod
     def home(cls) -> Path:

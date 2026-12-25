@@ -4,6 +4,12 @@ What changed in each release of Open Bot Police, for the people who use it. A pu
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-25
+
+### Fixed
+
+- Fixed a slowdown when you kept using Claude Code after closing Open Bot Police. A long session could leave hundreds of background processes running. Open the updated app once to clear the extras. [#6](https://github.com/stoyan-stoyanov/openbotpolice/pull/6)
+
 ## 0.3.1 - 2026-12-17
 
 ### Fixed

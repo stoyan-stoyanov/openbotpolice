@@ -17,6 +17,11 @@ own (`Agent.wake_hosts`), or by a tool that runs the agent for a person (`Agent.
 given its one prompt (`claude -p`) holds its answer back until its hooks end. It waits quietly
 while Sensor is closed, and ends with the session.
 
+The agent starts a process for every event and ends none of the earlier ones, so of a session's
+hooks only the newest waits. While Sensor is open it tells the older ones to end (`Waker.wait`).
+Closed, nobody can: the hooks see to it themselves, through a file that names the newest
+(`WAITERS`).
+
 A session that's open with no hook to take a prompt (it began before the hook was there, or its
 hook can't start a turn yet) has the prompt kept for it (`Waker.hold`): the hook its agent starts
 at its next stop takes it, or its agent runs it without a window once the session has closed.
@@ -30,8 +35,10 @@ run nothing (`command`).
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,6 +62,8 @@ LEADS = (LEAD, OWN_LEAD)
 POLL_SECONDS = 25.0
 # How long a waiting hook lives: a session left open overnight still takes a prompt in the morning.
 LIFETIME_SECONDS = 24 * 3600
+# The folder in the app's data folder where each agent process's newest hook is named.
+WAITERS = "waiters"
 # What the agent is told to wait for the hook at most.
 TIMEOUT = LIFETIME_SECONDS + 120
 # A hook that hasn't asked for this long, and isn't asking now, is gone.
@@ -106,8 +115,38 @@ case "$1" in
 esac
 payload=$(cat)
 started=$(date +%s)
+# The newest hook this owner started is named in this file, by when it started and its process, as
+# the engine tells them apart. An older one ends by itself, also while Open Bot Police is closed.
+newest={waiters}/$1-$owner
+mine=$started-$$
+look() {{
+  named=
+  {{ read -r named <"$newest"; }} 2>/dev/null
+}}
+# Check for a reused process number where ps is available. With ps restricted we can still
+# tell whether the process exists. Signal zero sends nothing.
+waits() {{
+  pid=${{named#*-}}
+  case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  case "$(ps -ww -o args= -p "$pid" 2>/dev/null)" in ''|*"$0"*) return 0 ;; *) return 1 ;; esac
+}}
+newer() {{
+  at=${{named%-*}}
+  [ "$at" -gt "$started" ] || {{ [ "$at" -eq "$started" ] && [ "${{named#*-}}" -gt $$ ]; }}
+}}
+look
+case "$1" in
+{again}
+esac
 while [ $(($(date +%s) - started)) -lt {lifetime} ]; do
   kill -0 "$owner" 2>/dev/null || exit 0
+  look
+  registered=yes
+  if [ "$named" != "$mine" ]; then
+    newer 2>/dev/null && waits && exit 0
+    {{ printf '%s\\n' "$mine" >"$newest.$$" && mv -f "$newest.$$" "$newest"; }} 2>/dev/null || registered=no
+  fi
   code=000
   if . {env} 2>/dev/null; then
     answer=$(printf '%s' "$payload" | curl -s --connect-timeout 2 -m {limit} -X POST \\
@@ -123,7 +162,8 @@ while [ $(($(date +%s) - started)) -lt {lifetime} ]; do
     ;;
   204) ;;
   410) exit 0 ;;
-  *) sleep 5 ;;
+  # Without the file or the engine there is nobody to retire this hook.
+  *) [ "$registered" = yes ] || exit 0; sleep 5 ;;
   esac
 done
 exit 0
@@ -135,7 +175,7 @@ def write_script(data_dir: Path, agents: Iterable[Agent], token: str) -> None:
     (`steer.write_hook`). Each agent's part says where a person has a session of it open. The
     hook's token is read from a file of its own: a request of this hook's lasts as long as the
     session, and what is on a command line any user of the computer can read."""
-    hosts = []
+    hosts, again = [], []
     for agent in agents:
         variable, values = agent.wake_hosts
         if not agent.wake_events or not variable or not values:
@@ -149,21 +189,37 @@ def write_script(data_dir: Path, agents: Iterable[Agent], token: str) -> None:
             f'{agent.id})\n  host=${variable}\n  case "$host" in\n'
             f"  {'|'.join(values)}) ;;\n{other}\n  esac\n  ;;"
         )
+        if agent.wake_again:
+            marks = "".join(f'case "$payload" in *{_word(mark)}*) ' for mark in agent.wake_again)
+            again.append(f"{agent.id}) {marks}waits && exit 0{' ;; esac' * len(agent.wake_again)} ;;")
     headers = data_dir / "wait.headers"
     headers.touch(mode=0o600)
     headers.chmod(0o600)
     headers.write_text(f"X-Sensor-Hook: {token}\n")
+    # Leave live hooks visible across a restart. A compaction can arrive before the next poll.
+    waiters = data_dir / WAITERS
+    waiters.mkdir(mode=0o700, exist_ok=True)
+    expired = time.time() - TIMEOUT
+    for left in waiters.glob("*-[0-9]*"):
+        with suppress(OSError):
+            if left.is_file() and left.stat().st_mtime < expired:
+                left.unlink()
+    # Swapped in whole: an agent can start the script, or be running it, at any moment.
     script = data_dir / "wait.sh"
-    script.write_text(
+    fresh = data_dir / "wait.sh.new"
+    fresh.write_text(
         SCRIPT.format(
             hosts="\n".join(hosts),
+            again="\n".join(again),
+            waiters=_quoted(waiters),
             env=_quoted(data_dir / "hook.env"),
             headers=_quoted(headers),
             limit=int(POLL_SECONDS) + 10,
             lifetime=LIFETIME_SECONDS,
         )
     )
-    script.chmod(0o700)
+    fresh.chmod(0o700)
+    os.replace(fresh, script)
 
 
 def _word(text: str) -> str:

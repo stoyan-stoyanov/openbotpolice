@@ -82,6 +82,7 @@ In development there's no shell: `npm run dev:fixture` runs the engine with uvic
 | `models.json` | Models' release dates from models.dev, for the pickers |
 | `hook.sh`, `hook.env` | The script Steering's hooks run, and where it finds this run of the engine |
 | `wait.sh`, `wait.headers` | The script that waits in an open session for a prompt, and the token it sends |
+| `waiters/` | Each agent process's newest waiting hook, so older ones end. The engine removes expired records on startup. |
 | `runs/` | What runs started by Send printed, kept for a week |
 
 ## Running it while you work on it
