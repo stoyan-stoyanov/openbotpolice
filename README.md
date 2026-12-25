@@ -136,7 +136,7 @@ For local development, run `npm run dev:fixture` (browser UI with synthetic sess
 
 [Architecture](docs/architecture.md) · [Agent adapters](docs/agent-adapters.md) · [Review prompt](backend/src/sensor/review.py) · [Bug checklist](backend/src/sensor/checklist.py) · [Correction prompt](frontend/src/sensor/prompts.ts) · [Releases](https://github.com/stoyan-stoyanov/openbotpolice/releases/latest) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-[dmg]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.1/Open-Bot-Police-0.3.1-macos-arm64.dmg
-[zip]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.1/Open-Bot-Police-0.3.1-macos-arm64.zip
-[deb]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.1/Open-Bot-Police-0.3.1-linux-x86_64.deb
-[appimage]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.1/Open-Bot-Police-0.3.1-linux-x86_64.AppImage
+[dmg]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.2/Open-Bot-Police-0.3.2-macos-arm64.dmg
+[zip]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.2/Open-Bot-Police-0.3.2-macos-arm64.zip
+[deb]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.2/Open-Bot-Police-0.3.2-linux-x86_64.deb
+[appimage]: https://github.com/stoyan-stoyanov/openbotpolice/releases/download/v0.3.2/Open-Bot-Police-0.3.2-linux-x86_64.AppImage
